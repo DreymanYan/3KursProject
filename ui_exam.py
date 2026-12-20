@@ -1,4 +1,10 @@
-"""Модальное окно добавления/редактирования сдачи экзамена."""
+"""Модальное окно добавления/редактирования сдачи экзамена.
+
+Порядок секций: 1. Выбор учебной работы → 2. Выбор студента → 3. Результат.
+При редактировании секции 1–2 заблокированы.
+При добавлении после сохранения окно не закрывается — можно сразу
+выбрать следующего студента (текущая работа сохраняется).
+"""
 import tkinter as tk
 from tkinter import ttk, messagebox
 from datetime import datetime
@@ -7,7 +13,7 @@ from repos import (
     GroupListRepo, GroupRepo, StudentRepo, DiscRepo, WorkRepo, EduRepo,
     group_label, GRADE_LABELS, GRADE_LABEL_TO_CODE, GRADE_TO_LABEL,
 )
-from ui_utils import CalendarDialog, parse_date_safe, fmt_date_ui
+from ui_utils import make_date_input, parse_date_safe, fmt_date_ui
 
 ALL = "…"
 
@@ -16,26 +22,23 @@ class ExamWindow(tk.Toplevel):
     def __init__(self, master, record_id: int | None = None, on_saved=None):
         super().__init__(master)
         self.title("Сдача экзамена")
-        self.geometry("880x820")
+        self.geometry("900x860")
         self.record_id = record_id
         self.on_saved = on_saved
 
-        # Данные фильтров
         self._group_lists_filtered: list = []
         self._subgroups_filtered: list = []
         self._students: list = []
         self._all_discs: list = []
         self._works: list = []
 
-        # Текущее состояние выбора
         self._student_id: int | None = None
         self._discipline_id: int | None = None
         self._work_id: int | None = None
 
-        # Защита от срабатывания обработчиков при программном заполнении
         self._loading = True
+        self._locked = False  # блокировка секций 1–2 в режиме редактирования
 
-        # Кэш данных редактируемой записи (для заголовка)
         self._record_data = None
         if record_id is not None:
             self._record_data = EduRepo.get_joined(record_id)
@@ -46,6 +49,7 @@ class ExamWindow(tk.Toplevel):
 
         if record_id is not None:
             self._fill_from_record()
+            self._lock_for_edit()
         else:
             self._loading = False
 
@@ -53,8 +57,8 @@ class ExamWindow(tk.Toplevel):
     def _update_header(self) -> None:
         if self._record_data:
             r = self._record_data
-            text = (f"Редактирование сдачи работы «{r['work_name']}» "
-                    f"по дисциплине «{r['disc_name']}» "
+            text = (f"Редактирование сдачи работы «{r['work_name']}»\n"
+                    f"по дисциплине «{r['disc_name']}»\n"
                     f"для студента {r['student_fio']}")
         else:
             text = "Регистрация новой сдачи учебной работы"
@@ -67,14 +71,56 @@ class ExamWindow(tk.Toplevel):
 
         self.header_lbl = ttk.Label(
             outer, font=("TkDefaultFont", 11, "bold"),
-            wraplength=840, justify="left")
+            justify="left")
         self.header_lbl.pack(anchor="w", pady=(0, 10))
 
-        # --- Секция 1: студент ---
-        sf = ttk.LabelFrame(outer, text="1. Поиск студента", padding=10)
+        # ---- Секция 1: Выбор учебной работы ----
+        wf = ttk.LabelFrame(outer, text="1. Выбор учебной работы",
+                             padding=10)
+        wf.pack(fill=tk.BOTH, expand=True, pady=6)
+
+        inner = ttk.Frame(wf)
+        inner.pack(fill=tk.BOTH, expand=True)
+
+        d_frame = ttk.Frame(inner)
+        d_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+
+        ttk.Label(d_frame, text="Курс:").pack(anchor="w")
+        self.course_cb = ttk.Combobox(d_frame, state="readonly", width=10)
+        self.course_cb.pack(anchor="w", pady=(0, 6))
+        self.course_cb.bind("<<ComboboxSelected>>",
+                             lambda e: self._on_course_changed())
+
+        ttk.Label(d_frame, text="Дисциплина:").pack(anchor="w")
+        d_wrap = ttk.Frame(d_frame)
+        d_wrap.pack(fill=tk.BOTH, expand=True, pady=(2, 0))
+        self.disc_tree = ttk.Treeview(
+            d_wrap, columns=("name",), show="headings",
+            height=5, selectmode="browse")
+        self.disc_tree.heading("name", text="Дисциплина")
+        self.disc_tree.column("name", width=280)
+        self.disc_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        sb2 = ttk.Scrollbar(d_wrap, orient=tk.VERTICAL,
+                             command=self.disc_tree.yview)
+        sb2.pack(side=tk.RIGHT, fill=tk.Y)
+        self.disc_tree.configure(yscrollcommand=sb2.set)
+        self.disc_tree.bind("<<TreeviewSelect>>",
+                             self._on_discipline_selected)
+
+        w_frame = ttk.Frame(inner)
+        w_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True,
+                     padx=(12, 0))
+        ttk.Label(w_frame, text="Работа:").pack(anchor="w")
+        self.work_cb = ttk.Combobox(w_frame, state="disabled", width=34)
+        self.work_cb.pack(fill=tk.X, pady=(2, 0))
+        self.work_cb.bind("<<ComboboxSelected>>", self._on_work_selected)
+
+        # ---- Секция 2: Выбор студента ----
+        sf = ttk.LabelFrame(outer, text="2. Выбор студента", padding=10)
         sf.pack(fill=tk.X, pady=6)
 
-        ttk.Label(sf, text="Год:").grid(row=0, column=0, sticky="w")
+        ttk.Label(sf, text="Год поступления:").grid(row=0, column=0,
+                                                     sticky="w")
         self.year_cb = ttk.Combobox(sf, state="readonly", width=10)
         self.year_cb.grid(row=0, column=1, sticky="w", padx=(0, 12))
         self.year_cb.bind("<<ComboboxSelected>>",
@@ -113,49 +159,7 @@ class ExamWindow(tk.Toplevel):
         self.student_tree.bind("<<TreeviewSelect>>",
                                 self._on_student_selected)
 
-        # --- Секция 2: работа ---
-        wf = ttk.LabelFrame(outer, text="2. Поиск работы", padding=10)
-        wf.pack(fill=tk.BOTH, expand=True, pady=6)
-
-        inner = ttk.Frame(wf)
-        inner.pack(fill=tk.BOTH, expand=True)
-
-        # Левая часть: курс + дисциплина
-        d_frame = ttk.Frame(inner)
-        d_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-
-        ttk.Label(d_frame, text="Курс:").pack(anchor="w")
-        self.course_cb = ttk.Combobox(d_frame, state="readonly", width=10)
-        self.course_cb.pack(anchor="w", pady=(0, 6))
-        self.course_cb.bind("<<ComboboxSelected>>",
-                             lambda e: self._on_course_changed())
-
-        ttk.Label(d_frame, text="Дисциплина:").pack(anchor="w")
-        d_wrap = ttk.Frame(d_frame)
-        d_wrap.pack(fill=tk.BOTH, expand=True, pady=(2, 0))
-        self.disc_tree = ttk.Treeview(
-            d_wrap, columns=("name",), show="headings",
-            height=5, selectmode="browse")
-        self.disc_tree.heading("name", text="Дисциплина")
-        self.disc_tree.column("name", width=280)
-        self.disc_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        sb2 = ttk.Scrollbar(d_wrap, orient=tk.VERTICAL,
-                             command=self.disc_tree.yview)
-        sb2.pack(side=tk.RIGHT, fill=tk.Y)
-        self.disc_tree.configure(yscrollcommand=sb2.set)
-        self.disc_tree.bind("<<TreeviewSelect>>",
-                             self._on_discipline_selected)
-
-        # Правая часть: работа
-        w_frame = ttk.Frame(inner)
-        w_frame.pack(side=tk.LEFT, fill=tk.BOTH, expand=True,
-                     padx=(12, 0))
-        ttk.Label(w_frame, text="Работа:").pack(anchor="w")
-        self.work_cb = ttk.Combobox(w_frame, state="disabled", width=34)
-        self.work_cb.pack(fill=tk.X, pady=(2, 0))
-        self.work_cb.bind("<<ComboboxSelected>>", self._on_work_selected)
-
-        # --- Секция 3: результат ---
+        # ---- Секция 3: Результат ----
         rf = ttk.LabelFrame(outer, text="3. Результат", padding=10)
         rf.pack(fill=tk.X, pady=6)
 
@@ -165,14 +169,9 @@ class ExamWindow(tk.Toplevel):
         self.grade_cb.grid(row=0, column=1, sticky="w", padx=(0, 12))
 
         ttk.Label(rf, text="Дата сдачи:").grid(row=0, column=2, sticky="w")
-        self.date_var = tk.StringVar()
-        self.date_entry = ttk.Entry(rf, textvariable=self.date_var,
-                                     width=14, state="disabled")
-        self.date_entry.grid(row=0, column=3, sticky="w")
-        self.date_btn = ttk.Button(rf, text="📅", width=3,
-                                    command=self._pick_date,
-                                    state="disabled")
-        self.date_btn.grid(row=0, column=4, sticky="w", padx=(2, 0))
+        (self.date_frame, self.date_entry, self.date_btn,
+         self.date_var) = make_date_input(rf)
+        self.date_frame.grid(row=0, column=3, sticky="w")
 
         ttk.Label(rf, text="Комментарий:").grid(row=1, column=0,
                                                  sticky="w", pady=(6, 0))
@@ -190,12 +189,10 @@ class ExamWindow(tk.Toplevel):
 
     # ---------------- данные / фильтры ----------------
     def _reload_refs(self) -> None:
-        """Первичное заполнение всех списков (вызывается из __init__)."""
         years = sorted({gl["startYear"] for gl in GroupListRepo.all()},
                        reverse=True)
         self.year_cb["values"] = [ALL] + [str(y) for y in years]
         self.year_cb.current(0)
-
         self._refresh_group_options()
         self._refresh_subgroup_options()
         self._refresh_student_list()
@@ -215,18 +212,14 @@ class ExamWindow(tk.Toplevel):
         return None
 
     def _label_for_subgroup(self, subgroup_row) -> str:
-        """Отображаемая метка подгруппы (используется в sub_cb)."""
         if subgroup_row["subgroupNumber"] == 0:
-            is_split = GroupRepo.is_split(subgroup_row["group_id"])
-            return "(без подгруппы)" if is_split else "(без подгрупп)"
+            return "(без подгруппы)"
         return f"Подгруппа {subgroup_row['subgroupNumber']}"
 
     def _subgroup_label_for_student(self, student) -> str:
-        """Метка подгруппы по данным студента (у него group_list_id)."""
         if student["subgroupNumber"] > 0:
             return f"Подгруппа {student['subgroupNumber']}"
-        is_split = GroupRepo.is_split(student["group_list_id"])
-        return "(без подгруппы)" if is_split else "(без подгрупп)"
+        return "(без подгруппы)"
 
     def _get_selected_subgroup(self):
         v = self.sub_cb.get()
@@ -237,7 +230,6 @@ class ExamWindow(tk.Toplevel):
                 return s
         return None
 
-    # ---------------- refresh списков ----------------
     def _refresh_group_options(self) -> None:
         year = self._get_year_filter()
         group_lists = GroupListRepo.all(order_by="groupName")
@@ -268,7 +260,6 @@ class ExamWindow(tk.Toplevel):
         year = self._get_year_filter()
         gl_id = self._get_group_list_id()
         sub = self._get_selected_subgroup()
-
         students = StudentRepo.all_full()
         if year is not None:
             students = [s for s in students if s["startYear"] == year]
@@ -279,7 +270,6 @@ class ExamWindow(tk.Toplevel):
             students = [s for s in students
                         if s["subgroup_id"] == sub["id"]]
         self._students = students
-
         for iid in self.student_tree.get_children():
             self.student_tree.delete(iid)
         for s in students:
@@ -290,7 +280,6 @@ class ExamWindow(tk.Toplevel):
                                           s["subgroupNumber"])))
 
     def _refresh_disciplines(self) -> None:
-        """Заполняет курс-фильтр и перестраивает disc_tree."""
         self._all_discs = DiscRepo.all(order_by="discName")
         years = sorted({d["stageYear"] for d in self._all_discs})
         self.course_cb["values"] = [ALL] + [str(y) for y in years]
@@ -298,13 +287,11 @@ class ExamWindow(tk.Toplevel):
         self._apply_course_filter()
 
     def _apply_course_filter(self) -> None:
-        """Перестраивает disc_tree с учётом course_cb (без сброса выбора)."""
         v = self.course_cb.get()
         course = None if not v or v == ALL else int(v)
         filtered = self._all_discs
         if course is not None:
             filtered = [d for d in filtered if d["stageYear"] == course]
-
         for iid in self.disc_tree.get_children():
             self.disc_tree.delete(iid)
         for d in filtered:
@@ -312,57 +299,10 @@ class ExamWindow(tk.Toplevel):
                                     values=(d["discName"],))
 
     # ---------------- обработчики секции 1 ----------------
-    def _on_year_changed(self) -> None:
-        if self._loading:
-            return
-        self._refresh_group_options()
-        self._refresh_subgroup_options()
-        self._refresh_student_list()
-        self._clear_student_selection()
-
-    def _on_group_changed(self) -> None:
-        if self._loading:
-            return
-        self._refresh_subgroup_options()
-        self._refresh_student_list()
-        self._clear_student_selection()
-
-    def _on_subgroup_changed(self) -> None:
-        if self._loading:
-            return
-        self._refresh_student_list()
-        self._clear_student_selection()
-
-    def _clear_student_selection(self) -> None:
-        self._student_id = None
-        self.record_id = None
-        for iid in self.student_tree.selection():
-            self.student_tree.selection_remove(iid)
-        self._reset_work_selection()
-
-    def _on_student_selected(self, _e=None) -> None:
-        if self._loading:
-            return
-        sel = self.student_tree.selection()
-        if not sel:
-            self._student_id = None
-            self._reset_work_selection()
-            return
-        new_id = int(sel[0])
-        # Защита: пользователь кликнул на уже выбранного студента —
-        # не сбрасываем состояние (иначе потеряем дисциплину/работу/оценку)
-        if new_id == self._student_id and self._work_id is not None:
-            return
-        self._student_id = new_id
-        self.record_id = None  # смена студента = новый выбор
-        self._reset_work_selection()
-
-    # ---------------- обработчики секции 2 ----------------
     def _on_course_changed(self) -> None:
-        if self._loading:
+        if self._loading or self._locked:
             return
         self._apply_course_filter()
-        # сброс выбранной дисциплины и работы
         self._discipline_id = None
         self._work_id = None
         self._works = []
@@ -375,7 +315,7 @@ class ExamWindow(tk.Toplevel):
         self._disable_result()
 
     def _on_discipline_selected(self, _e=None) -> None:
-        if self._loading:
+        if self._loading or self._locked:
             return
         sel = self.disc_tree.selection()
         if not sel:
@@ -388,7 +328,6 @@ class ExamWindow(tk.Toplevel):
             self._disable_result()
             return
         new_id = int(sel[0])
-        # Защита: та же дисциплина и работа уже выбрана — не сбрасываем
         if new_id == self._discipline_id and self._work_id is not None:
             return
         self._discipline_id = new_id
@@ -401,41 +340,78 @@ class ExamWindow(tk.Toplevel):
         self._disable_result()
 
     def _on_work_selected(self, _e=None) -> None:
-        if self._loading:
+        if self._loading or self._locked:
             return
         v = self.work_cb.get()
         if not v:
             self._work_id = None
             self._disable_result()
             return
-        # Найти работу по имени
         work = next((w for w in self._works if w["workName"] == v), None)
         if work is None:
             self._work_id = None
             self._disable_result()
             return
         new_id = work["id"]
-        # Защита: та же работа — не перезагружаем
         if new_id == self._work_id:
             return
         self._work_id = new_id
         self.record_id = None
-        self._enable_result()
-        self._load_existing_if_any()
+        if self._student_id is not None:
+            self._enable_result()
+            self._load_existing_if_any()
+        else:
+            self._disable_result()
 
-    # ---------------- утилиты ----------------
-    def _reset_work_selection(self) -> None:
-        """Сбрасывает выбор дисциплины/работы и поле результата."""
-        self._discipline_id = None
-        self._work_id = None
-        self._works = []
-        for iid in self.disc_tree.selection():
-            self.disc_tree.selection_remove(iid)
-        self.work_cb["values"] = []
-        self.work_cb.set("")
-        self.work_cb.configure(state="disabled")
+    # ---------------- обработчики секции 2 ----------------
+    def _on_year_changed(self) -> None:
+        if self._loading or self._locked:
+            return
+        self._refresh_group_options()
+        self._refresh_subgroup_options()
+        self._refresh_student_list()
+        self._clear_student_selection()
+
+    def _on_group_changed(self) -> None:
+        if self._loading or self._locked:
+            return
+        self._refresh_subgroup_options()
+        self._refresh_student_list()
+        self._clear_student_selection()
+
+    def _on_subgroup_changed(self) -> None:
+        if self._loading or self._locked:
+            return
+        self._refresh_student_list()
+        self._clear_student_selection()
+
+    def _clear_student_selection(self) -> None:
+        self._student_id = None
+        self.record_id = None
+        for iid in self.student_tree.selection():
+            self.student_tree.selection_remove(iid)
         self._disable_result()
 
+    def _on_student_selected(self, _e=None) -> None:
+        if self._loading or self._locked:
+            return
+        sel = self.student_tree.selection()
+        if not sel:
+            self._student_id = None
+            self.record_id = None
+            return
+        new_id = int(sel[0])
+        if new_id == self._student_id:
+            return
+        self._student_id = new_id
+        self.record_id = None
+        if self._work_id is not None:
+            self._enable_result()
+            self._load_existing_if_any()
+        else:
+            self._disable_result()
+
+    # ---------------- утилиты ----------------
     def _enable_result(self) -> None:
         self.grade_cb.configure(state="readonly")
         self.date_entry.configure(state="normal")
@@ -450,11 +426,6 @@ class ExamWindow(tk.Toplevel):
         self.grade_cb.set("")
         self.date_var.set("")
         self.note_entry.delete(0, tk.END)
-
-    def _pick_date(self) -> None:
-        dlg = CalendarDialog(self, self.date_var.get() or None)
-        if dlg.result:
-            self.date_var.set(dlg.result)
 
     def _load_existing_if_any(self) -> None:
         if self._student_id is None or self._work_id is None:
@@ -479,12 +450,6 @@ class ExamWindow(tk.Toplevel):
 
     # ---------------- заполнение из записи ----------------
     def _fill_from_record(self) -> None:
-        """Заполняет ВСЕ поля формы из редактируемой записи.
-
-        Не зависит от <<ComboboxSelected>>/<<TreeviewSelect>>: программные
-        current(idx) и selection_set НЕ эмитируют события в Tkinter, поэтому
-        состояние сохраняется. Все ключевые id устанавливаются вручную.
-        """
         try:
             if self.record_id is None:
                 return
@@ -492,52 +457,7 @@ class ExamWindow(tk.Toplevel):
             if not rec:
                 return
 
-            # --- 1. Студент: год / группа / подгруппа / ФИО ---
-            all_students = StudentRepo.all_full()
-            student = next(
-                (s for s in all_students if s["id"] == rec["student_id"]),
-                None)
-            if not student:
-                return
-
-            # Год
-            year_values = list(self.year_cb["values"])
-            try:
-                idx = year_values.index(str(student["startYear"]))
-                self.year_cb.current(idx)  # устанавливает и текст, и индекс
-            except ValueError:
-                return
-
-            # Группа (список уже отфильтрован по году)
-            self._refresh_group_options()
-            group_values = list(self.group_cb["values"])
-            try:
-                idx = group_values.index(student["groupName"])
-                self.group_cb.current(idx)
-            except ValueError:
-                return
-
-            # Подгруппа
-            self._refresh_subgroup_options()
-            target_lbl = self._subgroup_label_for_student(student)
-            sub_values = list(self.sub_cb["values"])
-            try:
-                idx = sub_values.index(target_lbl)
-                self.sub_cb.current(idx)
-            except ValueError:
-                return
-
-            # Список студентов для группы/подгруппы
-            self._refresh_student_list()
-
-            sid = str(student["id"])
-            if not self.student_tree.exists(sid):
-                return
-            self.student_tree.selection_set(sid)
-            self.student_tree.see(sid)
-            self._student_id = student["id"]
-
-            # --- 2. Дисциплина ---
+            # --- 1. Дисциплина + работа ---
             work = WorkRepo.get(rec["work_id"])
             if not work:
                 return
@@ -545,20 +465,23 @@ class ExamWindow(tk.Toplevel):
             if not disc:
                 return
 
-            # Курс (для визуального соответствия)
+            self._all_discs = DiscRepo.all(order_by="discName")
+            years = sorted({d["stageYear"] for d in self._all_discs})
+            self.course_cb["values"] = [ALL] + [str(y) for y in years]
+
             course_str = str(disc["stageYear"])
             if course_str in self.course_cb["values"]:
                 self.course_cb.set(course_str)
-                self._apply_course_filter()
+            else:
+                self.course_cb.set(ALL)
+            self._apply_course_filter()
 
-            # Выделить дисциплину в списке (он уже отфильтрован по курсу)
             did = str(work["disc_id"])
             if self.disc_tree.exists(did):
                 self.disc_tree.selection_set(did)
                 self.disc_tree.see(did)
             self._discipline_id = work["disc_id"]
 
-            # --- 3. Работа ---
             self._works = WorkRepo.by_disc(work["disc_id"])
             self.work_cb["values"] = [w["workName"] for w in self._works]
             self.work_cb.configure(state="readonly")
@@ -571,11 +494,69 @@ class ExamWindow(tk.Toplevel):
                 return
             self._work_id = work["id"]
 
-            # --- 4. Поля результата ---
+            # --- 2. Студент ---
+            all_students = StudentRepo.all_full()
+            student = next(
+                (s for s in all_students if s["id"] == rec["student_id"]),
+                None)
+            if not student:
+                return
+
+            year_values = list(self.year_cb["values"])
+            try:
+                idx = year_values.index(str(student["startYear"]))
+                self.year_cb.current(idx)
+            except ValueError:
+                return
+            self._refresh_group_options()
+
+            group_values = list(self.group_cb["values"])
+            try:
+                idx = group_values.index(student["groupName"])
+                self.group_cb.current(idx)
+            except ValueError:
+                return
+            self._refresh_subgroup_options()
+
+            target_lbl = self._subgroup_label_for_student(student)
+            sub_values = list(self.sub_cb["values"])
+            try:
+                idx = sub_values.index(target_lbl)
+                self.sub_cb.current(idx)
+            except ValueError:
+                return
+            self._refresh_student_list()
+
+            sid = str(student["id"])
+            if not self.student_tree.exists(sid):
+                return
+            self.student_tree.selection_set(sid)
+            self.student_tree.see(sid)
+            self._student_id = student["id"]
+
+            # --- 3. Результат ---
             self._enable_result()
             self._apply_record(rec)
         finally:
             self._loading = False
+
+    def _lock_for_edit(self) -> None:
+        """Блокирует секции 1–2 в режиме редактирования."""
+        self._locked = True
+        for w in (self.course_cb, self.work_cb, self.year_cb,
+                   self.group_cb, self.sub_cb):
+            try:
+                w.configure(state="disabled")
+            except tk.TclError:
+                pass
+        try:
+            self.disc_tree.configure(selectmode="none")
+        except tk.TclError:
+            pass
+        try:
+            self.student_tree.configure(selectmode="none")
+        except tk.TclError:
+            pass
 
     # ---------------- сохранение ----------------
     def _save(self) -> None:
@@ -585,7 +566,6 @@ class ExamWindow(tk.Toplevel):
         if self._work_id is None:
             messagebox.showwarning("Внимание", "Выберите работу")
             return
-
         grade_label = self.grade_cb.get().strip()
         if not grade_label:
             messagebox.showwarning("Внимание", "Укажите оценку")
@@ -598,8 +578,6 @@ class ExamWindow(tk.Toplevel):
             messagebox.showwarning("Внимание", "Укажите дату сдачи")
             return
 
-        # Проверка дублей: если пара (студент, работа) уже есть — и это
-        # не наш текущий record_id — ошибка.
         existing = EduRepo.find(self._student_id, self._work_id)
         if existing and existing["id"] != self.record_id:
             messagebox.showerror(
@@ -618,6 +596,21 @@ class ExamWindow(tk.Toplevel):
         except Exception as exc:  # noqa: BLE001
             messagebox.showerror("Ошибка", str(exc))
             return
+
         if self.on_saved:
             self.on_saved()
-        self.destroy()
+
+        if self.record_id is not None:
+            # Режим редактирования — закрываем
+            self.destroy()
+            return
+
+        # Режим добавления: окно НЕ закрываем,
+        # сохраняем текущую работу и сбрасываем студента + результат
+        self._student_id = None
+        for iid in self.student_tree.selection():
+            self.student_tree.selection_remove(iid)
+        self._disable_result()
+        messagebox.showinfo(
+            "Сохранено",
+            "Оценка сохранена. Выберите следующего студента.")

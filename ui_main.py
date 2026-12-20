@@ -53,16 +53,18 @@ class MainWindow(tk.Tk):
         ttk.Button(top, text="➕ Добавить сдачу экзамена",
                    command=self._open_add_exam).pack(side=tk.LEFT)
         ttk.Button(top, text="Обновить",
-                   command=self._refresh_all).pack(side=tk.LEFT, padx=5)
+                   command=self._refresh_all).pack(side=tk.LEFT,
+                                                       padx=5)
 
+        # Отчёты в правом углу, кнопки авто-размера по тексту
         rf = ttk.LabelFrame(top, text="Отчёты", padding=5)
-        rf.pack(side=tk.LEFT, padx=(20, 0))
+        rf.pack(side=tk.RIGHT)
         ttk.Button(rf, text="Ведомость по группе",
-                   command=self._open_group_report,
-                   width=23).pack(side=tk.LEFT, padx=2)
-        ttk.Button(rf, text="Сводный отчёт успеваемости",
-                   command=self._open_summary_report,
-                   width=23).pack(side=tk.LEFT, padx=2)
+                   command=self._open_group_report).pack(
+            side=tk.LEFT, padx=2)
+        ttk.Button(rf, text="Сводный отчёт успеваемости группы",
+                   command=self._open_summary_report).pack(
+            side=tk.LEFT, padx=2)
 
         self._build_filters()
         self._build_records()
@@ -72,14 +74,14 @@ class MainWindow(tk.Tk):
         df = ttk.LabelFrame(self, text="Справочники", padding=8)
         df.pack(fill=tk.X, padx=10, pady=(0, 10))
         ttk.Button(df, text="Справочник групп",
-                   command=self._open_group_editor,
-                   width=25).pack(side=tk.LEFT, padx=2)
+                   command=self._open_group_editor).pack(
+            side=tk.LEFT, padx=2)
         ttk.Button(df, text="Справочник учебных работ",
-                   command=self._open_discwork_editor,
-                   width=25).pack(side=tk.LEFT, padx=2)
+                   command=self._open_discwork_editor).pack(
+            side=tk.LEFT, padx=2)
         ttk.Button(df, text="Список студентов",
-                   command=self._open_student_editor,
-                   width=25).pack(side=tk.LEFT, padx=2)
+                   command=self._open_student_editor).pack(
+            side=tk.LEFT, padx=2)
 
     def _build_filters(self):
         f = ttk.LabelFrame(self, text="Фильтры", padding=10)
@@ -93,7 +95,7 @@ class MainWindow(tk.Tk):
                     padx=(0, 12), pady=2)
             return cb
 
-        self.f_year = mk(0, 0, "Год:")
+        self.f_year = mk(0, 0, "Год поступления:")
         self.f_group = mk(0, 1, "Группа:")
         self.f_sub = mk(0, 2, "Подгруппа:")
         self.f_disc = mk(1, 0, "Дисциплина:")
@@ -127,7 +129,8 @@ class MainWindow(tk.Tk):
 
         wrap = ttk.Frame(f)
         wrap.pack(fill=tk.BOTH, expand=True)
-        cols = ("id", "group", "student", "disc", "work", "grade", "date")
+        cols = ("id", "group", "student", "disc", "work", "grade",
+                "date")
         self.tree = ttk.Treeview(wrap, columns=cols, show="headings",
                                   selectmode="browse")
         for c, t, w, a in [
@@ -179,7 +182,8 @@ class MainWindow(tk.Tk):
 
         if changed != "year":
             base = self._apply_filters(all_records, skip="year")
-            years = sorted({r["start_year"] for r in base}, reverse=True)
+            years = sorted({r["start_year"] for r in base},
+                           reverse=True)
             self.f_year["values"] = [ALL] + [str(y) for y in years]
             if self._filter_year not in years:
                 self._filter_year = None
@@ -327,7 +331,8 @@ class MainWindow(tk.Tk):
     def _delete_selected(self):
         if not self._selected_record_id:
             return
-        if not messagebox.askyesno("Подтверждение", "Удалить запись?"):
+        if not messagebox.askyesno("Подтверждение",
+                                     "Удалить запись?"):
             return
         EduRepo.soft_delete(self._selected_record_id)
         self._refresh_all()

@@ -22,6 +22,27 @@ def open_modal(parent, window: tk.Toplevel) -> None:
         pass
 
 
+def make_date_input(parent, initial: str = "", width: int = 14):
+    """Entry + приклеенная кнопка-календарь.
+
+    Возвращает (frame, entry, btn, var). Кнопка и поле визуально
+    образуют единый блок.
+    """
+    var = tk.StringVar(value=initial)
+    frame = ttk.Frame(parent)
+    entry = ttk.Entry(frame, textvariable=var, width=width)
+    entry.pack(side=tk.LEFT)
+
+    def _pick():
+        dlg = CalendarDialog(frame, var.get() or None)
+        if dlg.result:
+            var.set(dlg.result)
+
+    btn = ttk.Button(frame, text="📅", width=3, command=_pick)
+    btn.pack(side=tk.LEFT)
+    return frame, entry, btn, var
+
+
 class CalendarDialog(tk.Toplevel):
     MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
               "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]

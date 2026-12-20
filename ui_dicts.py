@@ -24,7 +24,7 @@ class GroupEditorWindow(tk.Toplevel):
     def _build(self) -> None:
         flt = ttk.Frame(self, padding=(10, 10, 10, 0))
         flt.pack(fill=tk.X)
-        ttk.Label(flt, text="Год зачисления:").pack(side=tk.LEFT)
+        ttk.Label(flt, text="Год поступления:").pack(side=tk.LEFT)
         self.year_cb = ttk.Combobox(flt, state="readonly", width=10)
         self.year_cb.pack(side=tk.LEFT, padx=5)
         self.year_cb.bind("<<ComboboxSelected>>",
@@ -58,10 +58,10 @@ class GroupEditorWindow(tk.Toplevel):
             tree_wrap, columns=("name", "year", "full"),
             show="headings", selectmode="browse")
         self.group_tree.heading("name", text="Группа")
-        self.group_tree.heading("year", text="Год")
+        self.group_tree.heading("year", text="Год поступления")
         self.group_tree.heading("full", text="Очное")
         self.group_tree.column("name", width=200)
-        self.group_tree.column("year", width=70, anchor="center")
+        self.group_tree.column("year", width=120, anchor="center")
         self.group_tree.column("full", width=70, anchor="center")
         self.group_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb = ttk.Scrollbar(tree_wrap, orient=tk.VERTICAL,
@@ -114,7 +114,6 @@ class GroupEditorWindow(tk.Toplevel):
         self.stud_tree.column("budget", width=80, anchor="center")
         self.stud_tree.pack(fill=tk.BOTH, expand=True)
 
-    # --- данные ---
     def _refresh_years(self) -> None:
         years = sorted({gl["startYear"] for gl in GroupListRepo.all()},
                        reverse=True)
@@ -181,9 +180,8 @@ class GroupEditorWindow(tk.Toplevel):
             cnt = len(StudentRepo.by_subgroup(s["id"]))
             if s["subgroupNumber"] == 0:
                 if is_split and cnt == 0:
-                    continue  # пустая база при разделении — скрываем
-                label = ("(без подгруппы)" if is_split
-                         else "(без подгрупп)")
+                    continue
+                label = "(без подгруппы)" if is_split else "(без подгрупп)"
             else:
                 label = f"Подгруппа {s['subgroupNumber']}"
             self.sub_tree.insert("", tk.END, iid=s["id"],
@@ -209,8 +207,7 @@ class GroupEditorWindow(tk.Toplevel):
         if self._current_group_list_id is None:
             return
         subs = GroupRepo.by_group_list(self._current_group_list_id)
-        max_num = max((s["subgroupNumber"] for s in subs), default=0)
-        new_num = max_num + 1
+        new_num = max((s["subgroupNumber"] for s in subs), default=0) + 1
         if not messagebox.askyesno(
                 "Подтверждение",
                 f"Добавить подгруппу с номером {new_num}?"):
@@ -318,7 +315,7 @@ class GroupDialog(tk.Toplevel):
         self.name_e = ttk.Entry(f, width=30)
         self.name_e.grid(row=0, column=1, sticky="ew", pady=4)
 
-        ttk.Label(f, text="Год зачисления:").grid(
+        ttk.Label(f, text="Год поступления:").grid(
             row=1, column=0, sticky="w", pady=4)
         self.year_e = ttk.Spinbox(f, from_=2000, to=2100, width=10)
         self.year_e.set(2024)
@@ -727,7 +724,8 @@ class StudentEditorWindow(tk.Toplevel):
         filters = ttk.LabelFrame(self, text="Фильтры", padding=10)
         filters.pack(fill=tk.X, padx=10, pady=10)
 
-        ttk.Label(filters, text="Год:").grid(row=0, column=0, sticky="w")
+        ttk.Label(filters, text="Год поступления:").grid(
+            row=0, column=0, sticky="w")
         self.f_year = ttk.Combobox(filters, state="readonly", width=10)
         self.f_year.grid(row=0, column=1, sticky="w", padx=(0, 12))
         self.f_year.bind("<<ComboboxSelected>>",
@@ -806,10 +804,17 @@ class StudentEditorWindow(tk.Toplevel):
         return None
 
     def _get_selected_subgroup(self):
-        idx = self.f_sub.current() - 1
-        if idx < 0 or idx >= len(self._subgroups_filtered):
+        v = self.f_sub.get()
+        if not v or v == ALL:
             return None
-        return self._subgroups_filtered[idx]
+        for s in self._subgroups_filtered:
+            if s["subgroupNumber"] > 0:
+                expected = f"Подгруппа {s['subgroupNumber']}"
+            else:
+                expected = "(без подгруппы)"
+            if expected == v:
+                return s
+        return None
 
     def _refresh_all(self) -> None:
         years = sorted({gl["startYear"]
@@ -853,15 +858,17 @@ class StudentEditorWindow(tk.Toplevel):
             self.f_sub.set(ALL)
             return
         subs = GroupRepo.by_group_list(gl_id)
-        is_split = any(s["subgroupNumber"] > 0 for s in subs)
-        self._subgroups_filtered = subs
-        labels = [ALL]
-        for s in subs:
-            if s["subgroupNumber"] == 0:
-                labels.append("(без подгруппы)" if is_split
-                              else "(без подгрупп)")
-            else:
-                labels.append(f"Подгруппа {s['subgroupNumber']}")
+        proper = [s for s in subs if s["subgroupNumber"] > 0]
+        if proper:
+            self._subgroups_filtered = proper
+            labels = [ALL] + [
+                f"Подгруппа {s['subgroupNumber']}" for s in proper
+            ]
+        else:
+            base = next((s for s in subs
+                         if s["subgroupNumber"] == 0), None)
+            self._subgroups_filtered = [base] if base else []
+            labels = [ALL] + (["(без подгруппы)"] if base else [])
         self.f_sub["values"] = labels
         if self.f_sub.get() not in labels:
             self.f_sub.set(ALL)
@@ -872,7 +879,6 @@ class StudentEditorWindow(tk.Toplevel):
         gl_id = self._get_group_list_id()
         sub = self._get_selected_subgroup()
         budget = self._get_budget()
-
         rows = StudentRepo.all_full()
         if year is not None:
             rows = [r for r in rows if r["startYear"] == year]
@@ -884,7 +890,6 @@ class StudentEditorWindow(tk.Toplevel):
             rows = [r for r in rows if r["subgroup_id"] == sub["id"]]
         if budget is not None:
             rows = [r for r in rows if bool(r["budgetForm"]) == budget]
-
         for iid in self.tree.get_children():
             self.tree.delete(iid)
         for r in rows:
@@ -946,7 +951,8 @@ class StudentDialog(tk.Toplevel):
         gf.columnconfigure(1, weight=1)
         gf.columnconfigure(3, weight=1)
 
-        ttk.Label(gf, text="Год:").grid(row=0, column=0, sticky="w")
+        ttk.Label(gf, text="Год поступления:").grid(
+            row=0, column=0, sticky="w")
         self.year_cb = ttk.Combobox(gf, state="readonly", width=10)
         self.year_cb.grid(row=0, column=1, sticky="w", padx=(0, 12))
         self.year_cb.bind("<<ComboboxSelected>>",
@@ -1079,15 +1085,31 @@ class StudentDialog(tk.Toplevel):
             return
         gl_id = self._group_lists[idx]["id"]
         subs = GroupRepo.by_group_list(gl_id)
-        is_split = any(s["subgroupNumber"] > 0 for s in subs)
-        self._subgroups = subs
-        labels = []
-        for s in subs:
-            if s["subgroupNumber"] == 0:
-                labels.append("(без подгруппы)" if is_split
-                              else "(без подгрупп)")
+        proper = [s for s in subs if s["subgroupNumber"] > 0]
+        if proper:
+            labels = [f"Подгруппа {s['subgroupNumber']}" for s in proper]
+            self._subgroups = list(proper)
+            # Для редактирования — если студент в базе, вернуть опцию
+            if self.student_id:
+                st = StudentRepo.get(self.student_id)
+                if st and st["subgroup_id"]:
+                    sub_row = GroupRepo.get(st["subgroup_id"])
+                    if sub_row and sub_row["subgroupNumber"] == 0:
+                        base = next(
+                            (s for s in subs
+                             if s["subgroupNumber"] == 0), None)
+                        if base:
+                            labels.append("(без подгруппы)")
+                            self._subgroups.append(base)
+        else:
+            base = next((s for s in subs
+                         if s["subgroupNumber"] == 0), None)
+            if base:
+                labels = ["(без подгруппы)"]
+                self._subgroups = [base]
             else:
-                labels.append(f"Подгруппа {s['subgroupNumber']}")
+                labels = []
+                self._subgroups = []
         self.sub_cb["values"] = labels
         if labels:
             self.sub_cb.current(0)
@@ -1124,10 +1146,8 @@ class StudentDialog(tk.Toplevel):
 
         if student["subgroupNumber"] > 0:
             target_lbl = f"Подгруппа {student['subgroupNumber']}"
-        elif GroupRepo.is_split(student["group_list_id"]):
-            target_lbl = "(без подгруппы)"
         else:
-            target_lbl = "(без подгрупп)"
+            target_lbl = "(без подгруппы)"
         try:
             self.sub_cb.current(
                 list(self.sub_cb["values"]).index(target_lbl))
