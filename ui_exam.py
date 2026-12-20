@@ -7,11 +7,7 @@ from repos import (
     GroupListRepo, GroupRepo, StudentRepo, DiscRepo, WorkRepo, EduRepo,
     group_label, ValidationError,
 )
-from constants import (
-    ALL, GRADE_TO_LABEL, GRADE_LABEL_TO_CODE,
-    GRADE_LABELS_NUMERIC, GRADE_LABELS_PASSFAIL,
-    GRADE_TYPE_NUMERIC, GRADE_TYPE_PASSFAIL,
-)
+from constants import ALL, MIN_GRADE, MAX_GRADE
 from ui_utils import make_date_input, parse_date_safe, fmt_date_ui
 
 
@@ -19,7 +15,7 @@ class ExamWindow(tk.Toplevel):
     def __init__(self, master, record_id=None, on_saved=None):
         super().__init__(master)
         self.title("Сдача экзамена")
-        self.geometry("900x860")
+        self.geometry("900x880")
         self.record_id = record_id
         self.on_saved = on_saved
 
@@ -32,7 +28,6 @@ class ExamWindow(tk.Toplevel):
         self._student_id = None
         self._discipline_id = None
         self._work_id = None
-        self._current_grade_type = GRADE_TYPE_NUMERIC
 
         self._loading = True
         self._locked = False
@@ -51,7 +46,6 @@ class ExamWindow(tk.Toplevel):
         else:
             self._loading = False
 
-    # ---------------- заголовок ----------------
     def _update_header(self):
         if self._record_data:
             r = self._record_data
@@ -62,14 +56,12 @@ class ExamWindow(tk.Toplevel):
             text = "Регистрация новой сдачи учебной работы"
         self.header_lbl.configure(text=text)
 
-    # ---------------- UI ----------------
     def _build(self):
         outer = ttk.Frame(self)
         outer.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
 
         self.header_lbl = ttk.Label(
-            outer, font=("TkDefaultFont", 11, "bold"),
-            justify="left")
+            outer, font=("TkDefaultFont", 11, "bold"), justify="left")
         self.header_lbl.pack(anchor="w", pady=(0, 10))
 
         # ---- Секция 1 ----
@@ -161,10 +153,12 @@ class ExamWindow(tk.Toplevel):
         rf = ttk.LabelFrame(outer, text="3. Результат", padding=10)
         rf.pack(fill=tk.X, pady=6)
 
-        ttk.Label(rf, text="Оценка:").grid(row=0, column=0, sticky="w")
-        self.grade_cb = ttk.Combobox(rf, state="disabled", width=12,
-                                      values=GRADE_LABELS_NUMERIC)
-        self.grade_cb.grid(row=0, column=1, sticky="w", padx=(0, 12))
+        ttk.Label(rf, text="Оценка (0-100):").grid(
+            row=0, column=0, sticky="w")
+        self.grade_var = tk.StringVar()
+        self.grade_entry = ttk.Entry(
+            rf, textvariable=self.grade_var, width=8, state="disabled")
+        self.grade_entry.grid(row=0, column=1, sticky="w", padx=(0, 12))
 
         ttk.Label(rf, text="Дата сдачи:").grid(row=0, column=2, sticky="w")
         (self.date_frame, self.date_entry, self.date_btn,
@@ -176,6 +170,13 @@ class ExamWindow(tk.Toplevel):
         self.note_entry = ttk.Entry(rf, width=60, state="disabled")
         self.note_entry.grid(row=1, column=1, columnspan=4,
                               sticky="ew", pady=(6, 0))
+
+        self.has_ach_var = tk.BooleanVar(value=False)
+        self.has_ach_chk = ttk.Checkbutton(
+            rf, text="Достижение (+5 баллов)",
+            variable=self.has_ach_var, state="disabled")
+        self.has_ach_chk.grid(row=2, column=0, columnspan=5,
+                                sticky="w", pady=(8, 0))
         rf.columnconfigure(3, weight=1)
 
         btns = ttk.Frame(outer)
@@ -185,7 +186,6 @@ class ExamWindow(tk.Toplevel):
         ttk.Button(btns, text="Закрыть",
                    command=self.destroy).pack(side=tk.RIGHT, padx=4)
 
-    # ---------------- данные / фильтры ----------------
     def _reload_refs(self):
         years = sorted({gl["startYear"] for gl in GroupListRepo.all()},
                        reverse=True)
@@ -296,7 +296,6 @@ class ExamWindow(tk.Toplevel):
             self.disc_tree.insert("", tk.END, iid=str(d["id"]),
                                     values=(d["discName"],))
 
-    # ---------------- обработчики секции 1 ----------------
     def _on_course_changed(self):
         if self._loading or self._locked:
             return
@@ -331,25 +330,12 @@ class ExamWindow(tk.Toplevel):
         self._discipline_id = new_id
         self.record_id = None
 
-        # Учитываем тип шкалы дисциплины
-        disc = DiscRepo.get(new_id)
-        if disc:
-            self._set_grade_options(disc["gradeType"])
-
         self._works = WorkRepo.by_disc(new_id)
         self.work_cb["values"] = [w["workName"] for w in self._works]
         self.work_cb.set("")
         self.work_cb.configure(state="readonly")
         self._work_id = None
         self._disable_result()
-
-    def _set_grade_options(self, grade_type):
-        """Обновляет список оценок в зависимости от шкалы дисциплины."""
-        self._current_grade_type = grade_type or GRADE_TYPE_NUMERIC
-        if self._current_grade_type == GRADE_TYPE_PASSFAIL:
-            self.grade_cb["values"] = GRADE_LABELS_PASSFAIL
-        else:
-            self.grade_cb["values"] = GRADE_LABELS_NUMERIC
 
     def _on_work_selected(self, _e=None):
         if self._loading or self._locked:
@@ -375,7 +361,6 @@ class ExamWindow(tk.Toplevel):
         else:
             self._disable_result()
 
-    # ---------------- обработчики секции 2 ----------------
     def _on_year_changed(self):
         if self._loading or self._locked:
             return
@@ -423,21 +408,23 @@ class ExamWindow(tk.Toplevel):
         else:
             self._disable_result()
 
-    # ---------------- утилиты ----------------
     def _enable_result(self):
-        self.grade_cb.configure(state="readonly")
+        self.grade_entry.configure(state="normal")
         self.date_entry.configure(state="normal")
         self.date_btn.configure(state="normal")
         self.note_entry.configure(state="normal")
+        self.has_ach_chk.configure(state="normal")
 
     def _disable_result(self):
-        self.grade_cb.configure(state="disabled")
+        self.grade_entry.configure(state="disabled")
         self.date_entry.configure(state="disabled")
         self.date_btn.configure(state="disabled")
         self.note_entry.configure(state="disabled")
-        self.grade_cb.set("")
+        self.has_ach_chk.configure(state="disabled")
+        self.grade_var.set("")
         self.date_var.set("")
         self.note_entry.delete(0, tk.END)
+        self.has_ach_var.set(False)
 
     def _load_existing_if_any(self):
         if self._student_id is None or self._work_id is None:
@@ -448,19 +435,23 @@ class ExamWindow(tk.Toplevel):
             self._apply_record(rec)
         else:
             self.record_id = None
-            self.grade_cb.set("")
+            self.grade_var.set("")
+            self.has_ach_var.set(False)
             self.date_var.set(datetime.now().strftime("%d.%m.%Y"))
             self.note_entry.delete(0, tk.END)
 
     def _apply_record(self, rec):
-        self.grade_cb.set(GRADE_TO_LABEL.get(rec.get("grad"), ""))
+        if rec.get("grad") is not None:
+            self.grade_var.set(str(rec["grad"]))
+        else:
+            self.grade_var.set("")
+        self.has_ach_var.set(bool(rec.get("has_achievement")))
         iso = rec.get("dateGrad") or ""
         self.date_var.set(fmt_date_ui(iso) if iso else "")
         self.note_entry.delete(0, tk.END)
         if rec.get("note"):
             self.note_entry.insert(0, rec["note"])
 
-    # ---------------- заполнение из записи (разбито на подметоды, п.2.4) ----
     def _fill_from_record(self):
         try:
             if self.record_id is None:
@@ -478,7 +469,6 @@ class ExamWindow(tk.Toplevel):
             self._loading = False
 
     def _fill_discipline_part(self, rec):
-        """Заполняет секцию 1: курс, дисциплина, работа."""
         work = WorkRepo.get(rec["work_id"])
         if not work:
             return False
@@ -486,13 +476,13 @@ class ExamWindow(tk.Toplevel):
         if not disc:
             return False
 
-        self._all_discs = DiscRepo.all(order_by="discName")
         years = sorted({d["stageYear"] for d in self._all_discs})
         self.course_cb["values"] = [ALL] + [str(y) for y in years]
 
         course_str = str(disc["stageYear"])
-        self.course_cb.set(course_str if course_str in self.course_cb["values"]
-                           else ALL)
+        self.course_cb.set(course_str
+                            if course_str in self.course_cb["values"]
+                            else ALL)
         self._apply_course_filter()
 
         did = str(work["disc_id"])
@@ -500,7 +490,6 @@ class ExamWindow(tk.Toplevel):
             self.disc_tree.selection_set(did)
             self.disc_tree.see(did)
         self._discipline_id = work["disc_id"]
-        self._set_grade_options(disc["gradeType"])
 
         self._works = WorkRepo.by_disc(work["disc_id"])
         self.work_cb["values"] = [w["workName"] for w in self._works]
@@ -515,7 +504,6 @@ class ExamWindow(tk.Toplevel):
         return True
 
     def _fill_student_part(self, rec):
-        """Заполняет секцию 2: год, группа, подгруппа, студент."""
         all_students = StudentRepo.all_full()
         student = next(
             (s for s in all_students if s["id"] == rec["student_id"]),
@@ -556,7 +544,6 @@ class ExamWindow(tk.Toplevel):
         return True
 
     def _lock_for_edit(self):
-        """Блокирует секции 1–2 в режиме редактирования."""
         self._locked = True
         for w in (self.course_cb, self.work_cb, self.year_cb,
                    self.group_cb, self.sub_cb):
@@ -573,7 +560,6 @@ class ExamWindow(tk.Toplevel):
         except tk.TclError:
             pass
 
-    # ---------------- сохранение ----------------
     def _save(self):
         if self._student_id is None:
             messagebox.showwarning("Внимание", "Выберите студента")
@@ -581,25 +567,21 @@ class ExamWindow(tk.Toplevel):
         if self._work_id is None:
             messagebox.showwarning("Внимание", "Выберите работу")
             return
-        grade_label = self.grade_cb.get().strip()
-        if not grade_label:
+
+        grade_str = self.grade_var.get().strip()
+        if not grade_str:
             messagebox.showwarning("Внимание", "Укажите оценку")
             return
-
-        # Проверка соответствия шкале дисциплины
-        if self._current_grade_type == GRADE_TYPE_PASSFAIL:
-            expected = GRADE_LABELS_PASSFAIL
-        else:
-            expected = GRADE_LABELS_NUMERIC
-        if grade_label not in expected:
+        try:
+            grad = int(grade_str)
+        except ValueError:
+            messagebox.showwarning(
+                "Внимание", "Оценка должна быть целым числом")
+            return
+        if not (MIN_GRADE <= grad <= MAX_GRADE):
             messagebox.showwarning(
                 "Внимание",
-                "Оценка не соответствует шкале дисциплины")
-            return
-
-        grad = GRADE_LABEL_TO_CODE.get(grade_label)
-        if grad is None:
-            messagebox.showwarning("Внимание", "Некорректная оценка")
+                f"Оценка должна быть в диапазоне {MIN_GRADE}..{MAX_GRADE}")
             return
 
         date_raw = self.date_var.get().strip()
@@ -615,14 +597,15 @@ class ExamWindow(tk.Toplevel):
                 "Сдача этой работы этим студентом уже существует")
             return
 
+        has_ach = 1 if self.has_ach_var.get() else 0
         note = self.note_entry.get().strip()
         try:
             if self.record_id:
                 EduRepo.update(self.record_id, self._student_id,
-                                self._work_id, grad, iso, note)
+                                self._work_id, grad, has_ach, iso, note)
             else:
                 EduRepo.create(self._student_id, self._work_id,
-                                grad, iso, note)
+                                grad, has_ach, iso, note)
         except ValidationError as exc:
             messagebox.showerror("Ошибка", str(exc))
             return
@@ -637,7 +620,6 @@ class ExamWindow(tk.Toplevel):
             self.destroy()
             return
 
-        # Режим добавления: окно остаётся, сбрасываем студента
         self._student_id = None
         for iid in self.student_tree.selection():
             self.student_tree.selection_remove(iid)

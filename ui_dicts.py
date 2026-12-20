@@ -6,9 +6,7 @@ from repos import (
     GroupListRepo, GroupRepo, DiscRepo, WorkRepo, StudentRepo,
     group_label, ValidationError,
 )
-from constants import (
-    ALL, GRADE_TYPE_NUMERIC, GRADE_TYPE_PASSFAIL, GRADE_TYPE_LABELS,
-)
+from constants import ALL
 from ui_utils import open_modal
 
 
@@ -324,7 +322,7 @@ class GroupDialog(tk.Toplevel):
         ttk.Label(f, text="Год поступления:").grid(
             row=1, column=0, sticky="w", pady=4)
         self.year_e = ttk.Spinbox(f, from_=2000, to=2100, width=10)
-        self.year_e.set(2024)
+        self.year_e.set(2026)
         self.year_e.grid(row=1, column=1, sticky="w", pady=4)
 
         ttk.Label(f, text="Очное:").grid(row=2, column=0,
@@ -412,14 +410,12 @@ class DiscWorkEditorWindow(tk.Toplevel):
         d_wrap = ttk.Frame(left)
         d_wrap.pack(fill=tk.BOTH, expand=True)
         self.disc_tree = ttk.Treeview(
-            d_wrap, columns=("name", "stage", "gradeType"),
+            d_wrap, columns=("name", "stage"),
             show="headings", selectmode="browse")
         self.disc_tree.heading("name", text="Дисциплина")
         self.disc_tree.heading("stage", text="Курс")
-        self.disc_tree.heading("gradeType", text="Шкала")
-        self.disc_tree.column("name", width=200)
-        self.disc_tree.column("stage", width=50, anchor="center")
-        self.disc_tree.column("gradeType", width=110, anchor="center")
+        self.disc_tree.column("name", width=230)
+        self.disc_tree.column("stage", width=60, anchor="center")
         self.disc_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb = ttk.Scrollbar(d_wrap, orient=tk.VERTICAL,
                             command=self.disc_tree.yview)
@@ -463,10 +459,8 @@ class DiscWorkEditorWindow(tk.Toplevel):
         for iid in self.disc_tree.get_children():
             self.disc_tree.delete(iid)
         for d in DiscRepo.all(order_by="discName"):
-            scale = GRADE_TYPE_LABELS.get(d["gradeType"], d["gradeType"])
             self.disc_tree.insert("", tk.END, iid=d["id"],
-                                    values=(d["discName"], d["stageYear"],
-                                            scale))
+                                    values=(d["discName"], d["stageYear"]))
         self._current_disc_id = None
         self.edit_disc_btn.configure(state="disabled")
         self._on_disc_select()
@@ -539,7 +533,7 @@ class DiscDialog(tk.Toplevel):
             self.title(f"Изменить дисциплину: {self._initial_name}")
         else:
             self.title("Добавить новую дисциплину")
-        self.geometry("420x290")
+        self.geometry("400x250")
         self._build()
         if disc_id:
             self._load()
@@ -569,18 +563,10 @@ class DiscDialog(tk.Toplevel):
         self.stage_e.set(1)
         self.stage_e.grid(row=1, column=1, sticky="w", pady=4)
 
-        ttk.Label(f, text="Шкала оценок:").grid(
-            row=2, column=0, sticky="w", pady=4)
-        self.gradetype_cb = ttk.Combobox(
-            f, state="readonly", width=25,
-            values=list(GRADE_TYPE_LABELS.values()))
-        self.gradetype_cb.set(GRADE_TYPE_LABELS[GRADE_TYPE_NUMERIC])
-        self.gradetype_cb.grid(row=2, column=1, sticky="w", pady=4)
-
         ttk.Label(f, text="Комментарий:").grid(
-            row=3, column=0, sticky="w", pady=4)
+            row=2, column=0, sticky="w", pady=4)
         self.note_e = ttk.Entry(f, width=30)
-        self.note_e.grid(row=3, column=1, sticky="ew", pady=4)
+        self.note_e.grid(row=2, column=1, sticky="ew", pady=4)
 
         btns = ttk.Frame(outer)
         btns.pack(fill=tk.X, pady=(12, 0))
@@ -595,17 +581,8 @@ class DiscDialog(tk.Toplevel):
             return
         self.name_e.insert(0, d["discName"])
         self.stage_e.set(d["stageYear"])
-        gt = d.get("gradeType") or GRADE_TYPE_NUMERIC
-        self.gradetype_cb.set(
-            GRADE_TYPE_LABELS.get(gt, GRADE_TYPE_LABELS[GRADE_TYPE_NUMERIC]))
         if d["note"]:
             self.note_e.insert(0, d["note"])
-
-    def _grade_type_from_label(self, label):
-        for code, lbl in GRADE_TYPE_LABELS.items():
-            if lbl == label:
-                return code
-        return GRADE_TYPE_NUMERIC
 
     def _save(self):
         name = self.name_e.get().strip()
@@ -617,14 +594,12 @@ class DiscDialog(tk.Toplevel):
         except ValueError:
             messagebox.showerror("Ошибка", "Курс должен быть числом")
             return
-        grade_type = self._grade_type_from_label(self.gradetype_cb.get())
         try:
             if self.disc_id:
                 DiscRepo.update(self.disc_id, name, stage,
-                                 self.note_e.get().strip(), grade_type)
+                                 self.note_e.get().strip())
             else:
-                DiscRepo.create(name, stage, self.note_e.get().strip(),
-                                 grade_type)
+                DiscRepo.create(name, stage, self.note_e.get().strip())
         except ValidationError as exc:
             messagebox.showerror("Ошибка", str(exc))
             return
@@ -797,16 +772,18 @@ class StudentEditorWindow(tk.Toplevel):
         wrap = ttk.Frame(self, padding=(10, 0, 10, 10))
         wrap.pack(fill=tk.BOTH, expand=True)
         self.tree = ttk.Treeview(
-            wrap, columns=("fio", "group", "form", "budget"),
+            wrap, columns=("fio", "group", "form", "budget", "ach"),
             show="headings")
         self.tree.heading("fio", text="ФИО")
         self.tree.heading("group", text="Группа")
         self.tree.heading("form", text="Форма")
         self.tree.heading("budget", text="Бюджет")
-        self.tree.column("fio", width=320)
-        self.tree.column("group", width=170, anchor="center")
-        self.tree.column("form", width=100, anchor="center")
-        self.tree.column("budget", width=100, anchor="center")
+        self.tree.heading("ach", text="Достижений")
+        self.tree.column("fio", width=300)
+        self.tree.column("group", width=150, anchor="center")
+        self.tree.column("form", width=90, anchor="center")
+        self.tree.column("budget", width=80, anchor="center")
+        self.tree.column("ach", width=100, anchor="center")
         self.tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb = ttk.Scrollbar(wrap, orient=tk.VERTICAL,
                             command=self.tree.yview)
@@ -929,7 +906,7 @@ class StudentEditorWindow(tk.Toplevel):
                 "", tk.END, iid=r["id"],
                 values=(fio, group_label(r["groupName"],
                                           r["subgroupNumber"]),
-                        form, budg))
+                        form, budg, r["ach_count"]))
 
     def _add(self):
         dlg = StudentDialog(
@@ -1105,31 +1082,6 @@ class StudentDialog(tk.Toplevel):
         self._group_lists = group_lists
         self.group_cb["values"] = [gl["groupName"] for gl in group_lists]
 
-    def _compute_subgroup_options(self, group_list_id, student_id=None):
-        """Возвращает (labels, subgroups) — вынесено для читаемости."""
-        subs = GroupRepo.by_group_list(group_list_id)
-        proper = [s for s in subs if s["subgroupNumber"] > 0]
-        if proper:
-            labels = [f"Подгруппа {s['subgroupNumber']}" for s in proper]
-            subgroups = list(proper)
-            # Для редактирования: если студент сидит в базе, добавляем опцию
-            if student_id:
-                st = StudentRepo.get(student_id)
-                if st and st["subgroup_id"]:
-                    sub_row = GroupRepo.get(st["subgroup_id"])
-                    if sub_row and sub_row["subgroupNumber"] == 0:
-                        base = next(
-                            (s for s in subs
-                             if s["subgroupNumber"] == 0), None)
-                        if base:
-                            labels.append("(без подгруппы)")
-                            subgroups.append(base)
-            return labels, subgroups
-        base = next((s for s in subs if s["subgroupNumber"] == 0), None)
-        if base:
-            return ["(без подгруппы)"], [base]
-        return [], []
-
     def _refresh_subgroups(self):
         idx = self.group_cb.current()
         if idx < 0 or idx >= len(self._group_lists):
@@ -1138,9 +1090,31 @@ class StudentDialog(tk.Toplevel):
             self.sub_cb.set("")
             return
         gl_id = self._group_lists[idx]["id"]
-        labels, subgroups = self._compute_subgroup_options(
-            gl_id, self.student_id)
-        self._subgroups = subgroups
+        subs = GroupRepo.by_group_list(gl_id)
+        proper = [s for s in subs if s["subgroupNumber"] > 0]
+        if proper:
+            labels = [f"Подгруппа {s['subgroupNumber']}" for s in proper]
+            self._subgroups = list(proper)
+            if self.student_id:
+                st = StudentRepo.get(self.student_id)
+                if st and st["subgroup_id"]:
+                    sub_row = GroupRepo.get(st["subgroup_id"])
+                    if sub_row and sub_row["subgroupNumber"] == 0:
+                        base = next(
+                            (s for s in subs
+                             if s["subgroupNumber"] == 0), None)
+                        if base:
+                            labels.append("(без подгруппы)")
+                            self._subgroups.append(base)
+        else:
+            base = next((s for s in subs
+                         if s["subgroupNumber"] == 0), None)
+            if base:
+                labels = ["(без подгруппы)"]
+                self._subgroups = [base]
+            else:
+                labels = []
+                self._subgroups = []
         self.sub_cb["values"] = labels
         if labels:
             self.sub_cb.current(0)
@@ -1217,9 +1191,6 @@ class StudentDialog(tk.Toplevel):
                     int(self.budget_var.get()),
                     self.vk_e.get().strip(), self.git_e.get().strip(),
                     self.note_e.get().strip())
-        except ValidationError as exc:
-            messagebox.showerror("Ошибка", str(exc))
-            return
         except Exception as exc:
             messagebox.showerror("Ошибка", str(exc))
             return

@@ -1,9 +1,6 @@
 """Репозитории: CRUD-операции над сущностями базы."""
 from database import db_session, execute, fetch, fetch_one, now_str
-from constants import (
-    GRADE_TO_LABEL, GRADE_LABELS_NUMERIC, GRADE_LABELS_PASSFAIL,
-    GRADE_TYPE_NUMERIC, GRADE_TYPE_PASSFAIL,
-)
+from constants import ACHIEVEMENT_BONUS, MAX_GRADE, MIN_GRADE
 
 
 class ValidationError(Exception):
@@ -14,6 +11,15 @@ class ValidationError(Exception):
 def group_label(name, subgroup_num):
     """Человекочитаемое имя группы с подгруппой."""
     return name if not subgroup_num else f"{name}/{subgroup_num}"
+
+
+def effective_grade(grad, has_achievement):
+    """Эффективная оценка с учётом бонуса за достижение."""
+    if grad is None:
+        return None
+    if has_achievement:
+        return min(MAX_GRADE, grad + ACHIEVEMENT_BONUS)
+    return grad
 
 
 def _is_taken(table, column, value, exclude_id=None,
@@ -54,7 +60,6 @@ class GroupListRepo(BaseRepo):
 
     @classmethod
     def create(cls, groupName, startYear, isFull=1, note=""):
-        # 1. Восстановление удалённой группы с тем же именем
         deleted = fetch_one(
             "SELECT id FROM dct_groupList WHERE groupName=? AND deleted=1 "
             "ORDER BY id LIMIT 1", (groupName,))
@@ -65,7 +70,6 @@ class GroupListRepo(BaseRepo):
                     "startYear=?, isFull=?, note=? WHERE id=?",
                     (now_str(), startYear, int(isFull), note,
                      deleted["id"]))
-                # Убеждаемся, что база (0) активна
                 base = conn.execute(
                     "SELECT id FROM dct_group WHERE group_id=? "
                     "AND deleted=0 AND subgroupNumber=0 "
@@ -79,11 +83,9 @@ class GroupListRepo(BaseRepo):
                         (now_str(), deleted["id"]))
             return deleted["id"]
 
-        # 2. Проверка на дубликат среди активных
         if _is_taken(cls.TABLE, "groupName", groupName):
             raise ValidationError(f"Группа «{groupName}» уже существует")
 
-        # 3. Создание в одной транзакции (два INSERT)
         with db_session() as conn:
             cur = conn.execute(
                 f"INSERT INTO {cls.TABLE} "
@@ -119,7 +121,6 @@ class GroupRepo(BaseRepo):
 
     @classmethod
     def create(cls, group_id, subgroupNumber):
-        # Проверка активного дубликата
         active = fetch_one(
             "SELECT id FROM dct_group WHERE group_id=? "
             "AND subgroupNumber=? AND deleted=0",
@@ -128,7 +129,6 @@ class GroupRepo(BaseRepo):
             raise ValidationError(
                 f"У группы уже есть подгруппа с номером {subgroupNumber}")
 
-        # Восстановление удалённой
         deleted = fetch_one(
             "SELECT id FROM dct_group WHERE group_id=? "
             "AND subgroupNumber=? AND deleted=1 "
@@ -163,7 +163,6 @@ class GroupRepo(BaseRepo):
 
     @classmethod
     def _cleanup_bases(cls, group_list_id):
-        """Оставляет одну активную базу (0), перенося в неё студентов."""
         bases = fetch(
             "SELECT id FROM dct_group WHERE group_id=? AND deleted=0 "
             "AND subgroupNumber=0 ORDER BY id", (group_list_id,))
@@ -182,19 +181,16 @@ class GroupRepo(BaseRepo):
 
     @classmethod
     def _ensure_base(cls, group_list_id):
-        """Убедиться, что у группы есть активная база (0)."""
         bases = fetch(
             "SELECT id FROM dct_group WHERE group_id=? AND deleted=0 "
             "AND subgroupNumber=0", (group_list_id,))
         if bases:
             cls._cleanup_bases(group_list_id)
             return
-        # Пытаемся восстановить удалённую базу или создать новую
         cls.create(group_list_id, 0)
 
     @classmethod
     def enable_split(cls, group_list_id):
-        """Включить разделение по подгруппам (создать/восстановить №1)."""
         cls._ensure_base(group_list_id)
         existing = fetch_one(
             "SELECT id FROM dct_group WHERE group_id=? AND deleted=0 "
@@ -205,7 +201,6 @@ class GroupRepo(BaseRepo):
 
     @classmethod
     def disable_split(cls, group_list_id):
-        """Снять галочку «разделить по подгруппам»."""
         rows = fetch(
             "SELECT id FROM dct_group WHERE group_id=? AND deleted=0 "
             "AND subgroupNumber>0", (group_list_id,))
@@ -246,7 +241,6 @@ class GroupRepo(BaseRepo):
 
         with db_session() as conn:
             if sub["subgroupNumber"] == 1:
-                # 1 -> 0: студенты из базы переезжают в №1, затем база удаляется
                 base = conn.execute(
                     "SELECT id FROM dct_group WHERE group_id=? "
                     "AND deleted=0 AND subgroupNumber=0 "
@@ -263,7 +257,6 @@ class GroupRepo(BaseRepo):
                     "UPDATE dct_group SET update_date=?, subgroupNumber=0 "
                     "WHERE id=?", (now_str(), subgroup_id))
             else:
-                # Переносим студентов в другую подгруппу или в базу
                 other = conn.execute(
                     "SELECT id FROM dct_group WHERE group_id=? AND deleted=0 "
                     "AND subgroupNumber>0 AND id!=? "
@@ -299,34 +292,32 @@ class DiscRepo(BaseRepo):
     TABLE = "dct_disc"
 
     @classmethod
-    def create(cls, discName, stageYear=1, note="",
-               gradeType=GRADE_TYPE_NUMERIC):
+    def create(cls, discName, stageYear=1, note=""):
         deleted = fetch_one(
             "SELECT id FROM dct_disc WHERE discName=? AND deleted=1 "
             "ORDER BY id LIMIT 1", (discName,))
         if deleted:
             execute(
                 "UPDATE dct_disc SET update_date=?, deleted=0, "
-                "stageYear=?, gradeType=?, note=? WHERE id=?",
-                (now_str(), stageYear, gradeType, note, deleted["id"]))
+                "stageYear=?, note=? WHERE id=?",
+                (now_str(), stageYear, note, deleted["id"]))
             return deleted["id"]
         if _is_taken(cls.TABLE, "discName", discName):
             raise ValidationError(f"Дисциплина «{discName}» уже существует")
         return execute(
             f"INSERT INTO {cls.TABLE} "
-            "(update_date, deleted, discName, stageYear, gradeType, note) "
-            "VALUES (?, 0, ?, ?, ?, ?)",
-            (now_str(), discName, stageYear, gradeType, note))
+            "(update_date, deleted, discName, stageYear, note) "
+            "VALUES (?, 0, ?, ?, ?)",
+            (now_str(), discName, stageYear, note))
 
     @classmethod
-    def update(cls, id_, discName, stageYear=1, note="",
-               gradeType=GRADE_TYPE_NUMERIC):
+    def update(cls, id_, discName, stageYear=1, note=""):
         if _is_taken(cls.TABLE, "discName", discName, exclude_id=id_):
             raise ValidationError(f"Дисциплина «{discName}» уже существует")
         execute(
             f"UPDATE {cls.TABLE} SET update_date=?, discName=?, "
-            "stageYear=?, gradeType=?, note=? WHERE id=?",
-            (now_str(), discName, stageYear, gradeType, note, id_))
+            "stageYear=?, note=? WHERE id=?",
+            (now_str(), discName, stageYear, note, id_))
 
 
 # -------------------- Работы --------------------
@@ -383,7 +374,10 @@ class StudentRepo(BaseRepo):
                    gl.groupName, gl.startYear, gl.isFull,
                    gl.id AS group_list_id,
                    COALESCE(dg.id, 0) AS subgroup_id_active,
-                   COALESCE(dg.subgroupNumber, 0) AS subgroupNumber
+                   COALESCE(dg.subgroupNumber, 0) AS subgroupNumber,
+                   COALESCE((SELECT COUNT(*) FROM education_process e
+                             WHERE e.student_id=s.id AND e.deleted=0
+                               AND e.has_achievement=1), 0) AS ach_count
             FROM dct_student s
             JOIN dct_groupList gl ON gl.id = s.group_id
             LEFT JOIN dct_group dg ON dg.id = s.subgroup_id
@@ -408,7 +402,6 @@ class StudentRepo(BaseRepo):
 
     @classmethod
     def _resolve_subgroup(cls, group_id, subgroup_id):
-        """Если subgroup_id не задан/0 — вернуть id базы группы."""
         if subgroup_id:
             return subgroup_id
         row = fetch_one(
@@ -456,6 +449,7 @@ class StudentRepo(BaseRepo):
 BASE_RECORDS_QUERY = """
 SELECT e.id                     AS id,
        e.grad                   AS grad,
+       e.has_achievement        AS has_achievement,
        e.dateGrad               AS date_grad,
        e.note                   AS note,
        s.id                     AS student_id,
@@ -468,7 +462,6 @@ SELECT e.id                     AS id,
        COALESCE(dg.subgroupNumber, 0) AS subgroup_num,
        d.id                     AS disc_id,
        d.discName               AS disc_name,
-       d.gradeType              AS grade_type,
        w.id                     AS work_id,
        w.workName               AS work_name
 FROM education_process e
@@ -502,121 +495,189 @@ class EduRepo(BaseRepo):
             (student_id, work_id))
 
     @classmethod
-    def create(cls, student_id, work_id, grad=None,
+    def create(cls, student_id, work_id, grad=None, has_achievement=0,
                dateGrad=None, note=""):
-        deleted = fetch_one(
-            "SELECT id FROM education_process WHERE student_id=? "
-            "AND work_id=? AND deleted=1 ORDER BY id LIMIT 1",
-            (student_id, work_id))
-        if deleted:
-            execute(
-                "UPDATE education_process SET update_date=?, deleted=0, "
-                "grad=?, dateGrad=?, note=? WHERE id=?",
-                (now_str(), grad, dateGrad, note, deleted["id"]))
-            return deleted["id"]
-        return execute(
-            f"INSERT INTO {cls.TABLE} (update_date, deleted, student_id, "
-            "work_id, grad, dateGrad, note) VALUES (?, 0, ?, ?, ?, ?, ?)",
-            (now_str(), student_id, work_id, grad, dateGrad, note))
+        if grad is not None and not (MIN_GRADE <= grad <= MAX_GRADE):
+            raise ValidationError(
+                f"Оценка должна быть в диапазоне {MIN_GRADE}..{MAX_GRADE}")
+        with db_session() as conn:
+            deleted = conn.execute(
+                "SELECT id FROM education_process WHERE student_id=? "
+                "AND work_id=? AND deleted=1 ORDER BY id LIMIT 1",
+                (student_id, work_id)).fetchone()
+            if deleted:
+                conn.execute(
+                    "UPDATE education_process SET update_date=?, "
+                    "deleted=0, grad=?, has_achievement=?, "
+                    "dateGrad=?, note=? WHERE id=?",
+                    (now_str(), grad, int(has_achievement), dateGrad,
+                     note, deleted["id"]))
+                return deleted["id"]
+            cur = conn.execute(
+                f"INSERT INTO {cls.TABLE} (update_date, deleted, "
+                "student_id, work_id, grad, has_achievement, "
+                "dateGrad, note) VALUES (?, 0, ?, ?, ?, ?, ?, ?)",
+                (now_str(), student_id, work_id, grad,
+                 int(has_achievement), dateGrad, note))
+            return cur.lastrowid
 
     @classmethod
     def update(cls, id_, student_id, work_id, grad=None,
-               dateGrad=None, note=""):
+               has_achievement=0, dateGrad=None, note=""):
+        if grad is not None and not (MIN_GRADE <= grad <= MAX_GRADE):
+            raise ValidationError(
+                f"Оценка должна быть в диапазоне {MIN_GRADE}..{MAX_GRADE}")
         execute(
             f"UPDATE {cls.TABLE} SET update_date=?, student_id=?, "
-            "work_id=?, grad=?, dateGrad=?, note=? WHERE id=?",
-            (now_str(), student_id, work_id, grad, dateGrad, note, id_))
+            "work_id=?, grad=?, has_achievement=?, dateGrad=?, note=? "
+            "WHERE id=?",
+            (now_str(), student_id, work_id, grad, int(has_achievement),
+             dateGrad, note, id_))
 
 
 # -------------------- Отчёты --------------------
 class ReportRepo:
-    """Запросы для отчётов. Вынесены из UI в репозиторий (п. 2.3)."""
+    """Запросы для отчётов.
+
+    Все запросы исключают soft-deleted сущности:
+    education_process, dct_student, dct_groupList, dct_group,
+    dct_work, dct_disc.
+    """
+
+    @staticmethod
+    def _works_query(disc_ids=None):
+        base = (
+            "SELECT w.id, w.workName, w.disc_id, d.discName "
+            "FROM dct_work w "
+            "JOIN dct_disc d ON d.id=w.disc_id "
+            "WHERE w.deleted=0 AND d.deleted=0 ")
+        if disc_ids:
+            ph = ",".join("?" for _ in disc_ids)
+            return base + f"AND w.disc_id IN ({ph}) ORDER BY d.discName, w.id", \
+                   tuple(disc_ids)
+        return base + "ORDER BY d.discName, w.id", ()
+
+    @staticmethod
+    def works_for_discs(disc_ids):
+        if not disc_ids:
+            return []
+        sql, params = ReportRepo._works_query(disc_ids)
+        return fetch(sql, params)
+
+    @staticmethod
+    def works_all():
+        sql, params = ReportRepo._works_query(None)
+        return fetch(sql, params)
 
     @staticmethod
     def group_students(group_id):
         return fetch(
-            "SELECT s.id, s.family || ' ' || s.name "
-            "|| COALESCE(' ' || s.sename, '') AS fio "
-            "FROM dct_student s "
-            "WHERE s.group_id=? AND s.deleted=0 "
-            "ORDER BY s.family, s.name", (group_id,))
+            """
+            SELECT s.id,
+                   s.family || ' ' || s.name
+                       || COALESCE(' ' || s.sename, '') AS fio
+            FROM dct_student s
+            WHERE s.group_id=? AND s.deleted=0
+            ORDER BY s.family, s.name
+            """, (group_id,))
 
     @staticmethod
-    def works_for_disc(disc_id=None):
-        """Работы одной дисциплины или всех дисциплин."""
-        if disc_id:
-            return fetch(
-                "SELECT w.id, w.workName, w.disc_id, d.discName, "
-                "       d.gradeType "
-                "FROM dct_work w "
-                "JOIN dct_disc d ON d.id=w.disc_id "
-                "WHERE w.disc_id=? AND w.deleted=0 AND d.deleted=0 "
-                "ORDER BY w.id", (disc_id,))
-        return fetch(
-            "SELECT w.id, w.workName, w.disc_id, d.discName, d.gradeType "
-            "FROM dct_work w "
-            "JOIN dct_disc d ON d.id=w.disc_id "
-            "WHERE w.deleted=0 AND d.deleted=0 "
-            "ORDER BY d.discName, w.id")
+    def marks_for_group(group_id, disc_ids=None):
+        """Возвращает {(student_id, work_id): (grad, has_achievement)}.
 
-    @staticmethod
-    def marks_for_group(group_id, disc_id=None):
-        """Словарь (student_id, work_id) -> grad."""
-        if disc_id:
-            rows = fetch(
-                "SELECT e.student_id, e.work_id, e.grad "
-                "FROM education_process e "
-                "JOIN dct_work w ON w.id=e.work_id "
-                "WHERE e.deleted=0 AND w.deleted=0 AND w.disc_id=? "
-                "AND e.student_id IN (SELECT id FROM dct_student "
-                "WHERE group_id=? AND deleted=0)",
-                (disc_id, group_id))
-        else:
-            rows = fetch(
-                "SELECT e.student_id, e.work_id, e.grad "
-                "FROM education_process e "
-                "WHERE e.deleted=0 AND e.student_id IN "
-                "(SELECT id FROM dct_student "
-                "WHERE group_id=? AND deleted=0)",
-                (group_id,))
-        return {(r["student_id"], r["work_id"]): r["grad"] for r in rows}
-
-    @staticmethod
-    def group_summary(group_id, disc_id):
-        """Возвращает (студенты, словарь student_id->[оценки], всего_работ)."""
-        works = fetch(
-            "SELECT id FROM dct_work WHERE disc_id=? AND deleted=0",
-            (disc_id,))
-        total = len(works)
-        if total == 0:
-            return [], {}, 0
-
-        marks = fetch(
-            "SELECT e.student_id, e.grad "
+        Все удалённые сущности исключены (e, s, w, d).
+        """
+        base = (
+            "SELECT e.student_id, e.work_id, e.grad, e.has_achievement "
             "FROM education_process e "
             "JOIN dct_work w ON w.id=e.work_id "
+            "JOIN dct_disc d ON d.id=w.disc_id "
+            "WHERE e.deleted=0 AND w.deleted=0 AND d.deleted=0 "
+            "  AND e.student_id IN "
+            "  (SELECT id FROM dct_student "
+            "   WHERE group_id=? AND deleted=0) ")
+        params = [group_id]
+        if disc_ids:
+            ph = ",".join("?" for _ in disc_ids)
+            base += f"AND w.disc_id IN ({ph}) "
+            params.extend(disc_ids)
+        rows = fetch(base, tuple(params))
+        return {
+            (r["student_id"], r["work_id"]):
+                (r["grad"], r["has_achievement"])
+            for r in rows
+        }
+
+    @staticmethod
+    def stream_students(start_year, is_full):
+        return fetch(
+            """
+            SELECT s.id,
+                   s.family || ' ' || s.name
+                       || COALESCE(' ' || s.sename, '') AS fio,
+                   gl.groupName
+            FROM dct_student s
+            JOIN dct_groupList gl ON gl.id = s.group_id
+            WHERE s.deleted=0 AND gl.deleted=0
+              AND gl.startYear=? AND gl.isFull=?
+            ORDER BY gl.groupName, s.family, s.name
+            """, (start_year, int(is_full)))
+
+    @staticmethod
+    def marks_for_stream(start_year, is_full, disc_ids=None):
+        """{(student_id, work_id): (grad, has_achievement)}."""
+        base = (
+            "SELECT e.student_id, e.work_id, e.grad, e.has_achievement "
+            "FROM education_process e "
             "JOIN dct_student s ON s.id=e.student_id "
-            "WHERE s.group_id=? AND s.deleted=0 "
-            "AND e.deleted=0 AND w.deleted=0 AND w.disc_id=?",
-            (group_id, disc_id))
+            "JOIN dct_groupList gl ON gl.id=s.group_id "
+            "JOIN dct_work w ON w.id=e.work_id "
+            "JOIN dct_disc d ON d.id=w.disc_id "
+            "WHERE e.deleted=0 AND s.deleted=0 AND gl.deleted=0 "
+            "  AND w.deleted=0 AND d.deleted=0 "
+            "  AND gl.startYear=? AND gl.isFull=? ")
+        params = [start_year, int(is_full)]
+        if disc_ids:
+            ph = ",".join("?" for _ in disc_ids)
+            base += f"AND w.disc_id IN ({ph}) "
+            params.extend(disc_ids)
+        rows = fetch(base, tuple(params))
+        return {
+            (r["student_id"], r["work_id"]):
+                (r["grad"], r["has_achievement"])
+            for r in rows
+        }
 
-        by_student = {}
-        for m in marks:
-            by_student.setdefault(m["student_id"], []).append(m["grad"])
+    @staticmethod
+    def disciplines_for_group(group_id):
+        """Дисциплины, по которым есть сдачи у студентов группы."""
+        return fetch(
+            """
+            SELECT DISTINCT d.id, d.discName
+            FROM dct_disc d
+            JOIN dct_work w ON w.disc_id=d.id
+            JOIN education_process e ON e.work_id=w.id
+            JOIN dct_student s ON s.id=e.student_id
+            WHERE d.deleted=0 AND w.deleted=0
+              AND e.deleted=0 AND s.deleted=0
+              AND e.grad IS NOT NULL
+              AND s.group_id=?
+            ORDER BY d.discName
+            """, (group_id,))
 
-        students = fetch(
-            "SELECT s.id, s.family || ' ' || s.name "
-            "|| COALESCE(' ' || s.sename, '') AS fio "
-            "FROM dct_student s "
-            "WHERE s.group_id=? AND s.deleted=0 "
-            "ORDER BY s.family, s.name", (group_id,))
-
-        return students, by_student, total
-
-
-def avg_numeric(grades):
-    """Средний балл только по числовым оценкам (2–5)."""
-    numeric = [g for g in grades if g in (2, 3, 4, 5)]
-    if not numeric:
-        return None
-    return sum(numeric) / len(numeric)
+    @staticmethod
+    def disciplines_for_stream(start_year, is_full):
+        return fetch(
+            """
+            SELECT DISTINCT d.id, d.discName
+            FROM dct_disc d
+            JOIN dct_work w ON w.disc_id=d.id
+            JOIN education_process e ON e.work_id=w.id
+            JOIN dct_student s ON s.id=e.student_id
+            JOIN dct_groupList gl ON gl.id=s.group_id
+            WHERE d.deleted=0 AND w.deleted=0
+              AND e.deleted=0 AND s.deleted=0 AND gl.deleted=0
+              AND e.grad IS NOT NULL
+              AND gl.startYear=? AND gl.isFull=?
+            ORDER BY d.discName
+            """, (start_year, int(is_full)))

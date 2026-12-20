@@ -4,22 +4,25 @@ from tkinter import ttk, messagebox
 
 from database import init_db
 from repos import (
-    EduRepo, group_label,
+    GroupListRepo, DiscRepo, StudentRepo, EduRepo, group_label,
 )
-from constants import ALL, GRADE_TO_LABEL
 from ui_utils import fmt_date_ui, open_modal
 from ui_exam import ExamWindow
 from ui_dicts import (
     GroupEditorWindow, DiscWorkEditorWindow, StudentEditorWindow,
 )
-from ui_reports import GroupReportWindow, SummaryReportWindow
+from ui_reports import (
+    GroupReportWindow, SummaryReportWindow, StreamReportWindow,
+)
+
+ALL = "…"
 
 
 class MainWindow(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Учёт успеваемости студентов")
-        self.geometry("1280x760")
+        self.geometry("1300x780")
         init_db()
 
         self._filter_year = None
@@ -33,7 +36,6 @@ class MainWindow(tk.Tk):
         self._build_layout()
         self._refresh_all()
 
-    # ---------------- меню ----------------
     def _build_menu(self):
         m = tk.Menu(self)
         fm = tk.Menu(m, tearoff=0)
@@ -43,7 +45,6 @@ class MainWindow(tk.Tk):
         m.add_cascade(label="Файл", menu=fm)
         self.config(menu=m)
 
-    # ---------------- раскладка ----------------
     def _build_layout(self):
         top = ttk.Frame(self, padding=(10, 10, 10, 0))
         top.pack(fill=tk.X)
@@ -51,15 +52,17 @@ class MainWindow(tk.Tk):
         ttk.Button(top, text="➕ Добавить сдачу экзамена",
                    command=self._open_add_exam).pack(side=tk.LEFT)
         ttk.Button(top, text="Обновить",
-                   command=self._refresh_all).pack(side=tk.LEFT,
-                                                       padx=5)
+                   command=self._refresh_all).pack(side=tk.LEFT, padx=5)
 
         rf = ttk.LabelFrame(top, text="Отчёты", padding=5)
         rf.pack(side=tk.RIGHT)
         ttk.Button(rf, text="Ведомость по группе",
                    command=self._open_group_report).pack(
             side=tk.LEFT, padx=2)
-        ttk.Button(rf, text="Сводный отчёт успеваемости группы",
+        ttk.Button(rf, text="Ведомость по потоку",
+                   command=self._open_stream_report).pack(
+            side=tk.LEFT, padx=2)
+        ttk.Button(rf, text="Сводный отчёт группы",
                    command=self._open_summary_report).pack(
             side=tk.LEFT, padx=2)
 
@@ -110,7 +113,8 @@ class MainWindow(tk.Tk):
                           lambda e: self._refresh_filters("work"))
 
     def _build_records(self):
-        f = ttk.LabelFrame(self, text="Записи об успеваемости", padding=10)
+        f = ttk.LabelFrame(self, text="Записи об успеваемости",
+                            padding=10)
         f.pack(fill=tk.BOTH, expand=True, padx=10, pady=(8, 6))
 
         tools = ttk.Frame(f)
@@ -126,18 +130,19 @@ class MainWindow(tk.Tk):
 
         wrap = ttk.Frame(f)
         wrap.pack(fill=tk.BOTH, expand=True)
-        cols = ("id", "group", "student", "disc", "work", "grade",
-                "date")
+        cols = ("id", "group", "student", "disc", "work",
+                "grade", "ach", "date")
         self.tree = ttk.Treeview(wrap, columns=cols, show="headings",
                                   selectmode="browse")
         for c, t, w, a in [
             ("id", "ID", 50, "center"),
-            ("group", "Группа", 120, "center"),
-            ("student", "Студент", 260, "w"),
-            ("disc", "Дисциплина", 200, "w"),
-            ("work", "Работа", 200, "w"),
-            ("grade", "Оценка", 90, "center"),
-            ("date", "Дата сдачи", 120, "center"),
+            ("group", "Группа", 110, "center"),
+            ("student", "Студент", 240, "w"),
+            ("disc", "Дисциплина", 180, "w"),
+            ("work", "Работа", 180, "w"),
+            ("grade", "Оценка", 80, "center"),
+            ("ach", "Достиж.", 70, "center"),
+            ("date", "Дата сдачи", 110, "center"),
         ]:
             self.tree.heading(c, text=t)
             self.tree.column(c, width=w, anchor=a)
@@ -148,7 +153,6 @@ class MainWindow(tk.Tk):
         self.tree.configure(yscrollcommand=sb.set)
         self.tree.bind("<<TreeviewSelect>>", self._on_row_select)
 
-    # ---------------- данные ----------------
     def _refresh_all(self):
         self._refresh_filter_options(None)
         self._refresh_records()
@@ -299,7 +303,8 @@ class MainWindow(tk.Tk):
                     r["student_fio"],
                     r["disc_name"],
                     r["work_name"],
-                    GRADE_TO_LABEL.get(r["grad"], ""),
+                    str(r["grad"]) if r["grad"] is not None else "—",
+                    "+5" if r["has_achievement"] else "",
                     fmt_date_ui(r["date_grad"]),
                 ))
         self._selected_record_id = None
@@ -313,7 +318,6 @@ class MainWindow(tk.Tk):
         self.btn_edit.configure(state=state)
         self.btn_del.configure(state=state)
 
-    # ---------------- действия ----------------
     def _open_add_exam(self):
         win = ExamWindow(self, on_saved=self._refresh_all)
         open_modal(self, win)
@@ -350,6 +354,9 @@ class MainWindow(tk.Tk):
 
     def _open_group_report(self):
         open_modal(self, GroupReportWindow(self))
+
+    def _open_stream_report(self):
+        open_modal(self, StreamReportWindow(self))
 
     def _open_summary_report(self):
         open_modal(self, SummaryReportWindow(self))
