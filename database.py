@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS dct_student (
     family       TEXT NOT NULL,
     name         TEXT NOT NULL,
     sename       TEXT,
-    group_id     INTEGER NOT NULL REFERENCES dct_group(id),
+    group_id     INTEGER NOT NULL REFERENCES dct_groupList(id),
+    subgroup_id  INTEGER NOT NULL DEFAULT 0,
     budgetForm   INTEGER NOT NULL DEFAULT 1,
     vkLink       TEXT,
     gitLink      TEXT,
@@ -84,9 +85,33 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
+def _migrate_if_needed(conn: sqlite3.Connection) -> None:
+    """Пересоздать таблицы, если схема устарела (dct_student без subgroup_id)."""
+    try:
+        rows = conn.execute("PRAGMA table_info(dct_student)").fetchall()
+    except sqlite3.Error:
+        return
+    if not rows:
+        return
+    col_names = [r["name"] for r in rows]
+    if "subgroup_id" in col_names:
+        return
+    print("⚠ Старая схема БД (без dct_student.subgroup_id) — пересоздаём.")
+    conn.executescript("""
+        DROP TABLE IF EXISTS educationProcces;
+        DROP TABLE IF EXISTS dct_student;
+        DROP TABLE IF EXISTS dct_work;
+        DROP TABLE IF EXISTS dct_disc;
+        DROP TABLE IF EXISTS dct_group;
+        DROP TABLE IF EXISTS dct_groupList;
+    """)
+    conn.commit()
+
+
 def init_db() -> None:
     conn = get_connection()
     try:
+        _migrate_if_needed(conn)
         conn.executescript(SCHEMA)
         conn.commit()
     finally:

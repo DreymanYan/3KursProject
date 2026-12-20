@@ -1,13 +1,28 @@
-"""Вспомогательные UI-компоненты."""
+"""Вспомогательные UI-компоненты: календарь, модальность, даты."""
 import calendar
 import tkinter as tk
 from datetime import datetime
 from tkinter import ttk
 
 
-class CalendarDialog(tk.Toplevel):
-    """Простой календарь-попап для выбора даты."""
+def open_modal(parent, window: tk.Toplevel) -> None:
+    """Сделать окно модальным по отношению к parent и дождаться закрытия."""
+    try:
+        window.transient(parent)
+        window.update_idletasks()
+        window.grab_set()
+        window.focus_set()
+    except tk.TclError:
+        pass
+    parent.wait_window(window)
+    try:
+        if parent.winfo_exists() and isinstance(parent, tk.Toplevel):
+            parent.grab_set()
+    except tk.TclError:
+        pass
 
+
+class CalendarDialog(tk.Toplevel):
     MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
               "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
 
@@ -19,12 +34,12 @@ class CalendarDialog(tk.Toplevel):
         try:
             self._current = (
                 datetime.strptime(initial, "%Y-%m-%d")
-                if initial else datetime.now()
-            )
+                if initial else datetime.now())
         except ValueError:
             self._current = datetime.now()
         self._build()
         self.transient(master)
+        self.update_idletasks()
         self.grab_set()
         self.wait_window()
 
@@ -46,7 +61,6 @@ class CalendarDialog(tk.Toplevel):
 
         self._days_frame = ttk.Frame(self, padding=2)
         self._days_frame.pack()
-
         ttk.Button(self, text="Закрыть",
                    command=self.destroy).pack(pady=5)
         self._render()
@@ -55,12 +69,12 @@ class CalendarDialog(tk.Toplevel):
         for w in self._days_frame.winfo_children():
             w.destroy()
         self._header_lbl.config(
-            text=f"{self.MONTHS[self._current.month - 1]} {self._current.year}"
-        )
+            text=f"{self.MONTHS[self._current.month - 1]} "
+                 f"{self._current.year}")
         cal = calendar.Calendar(firstweekday=0)
-        for i, week in enumerate(
-            cal.monthdatescalendar(self._current.year, self._current.month)
-        ):
+        weeks = cal.monthdatescalendar(self._current.year,
+                                        self._current.month)
+        for i, week in enumerate(weeks):
             for j, day in enumerate(week):
                 if day.month != self._current.month:
                     ttk.Label(self._days_frame, text="",
@@ -68,7 +82,7 @@ class CalendarDialog(tk.Toplevel):
                 else:
                     ttk.Button(
                         self._days_frame, text=str(day.day), width=4,
-                        command=lambda d=day: self._select(d),
+                        command=lambda d=day: self._select(d)
                     ).grid(row=i, column=j)
 
     def _prev_month(self) -> None:
@@ -95,7 +109,6 @@ class CalendarDialog(tk.Toplevel):
 
 
 def parse_date_safe(text: str):
-    """Принимает YYYY-MM-DD или DD.MM.YYYY. Возвращает YYYY-MM-DD или None."""
     text = (text or "").strip()
     for fmt in ("%Y-%m-%d", "%d.%m.%Y"):
         try:

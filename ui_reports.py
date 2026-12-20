@@ -137,17 +137,19 @@ class SummaryReportWindow(tk.Toplevel):
             SELECT s.id,
                    s.family || ' ' || s.name
                        || COALESCE(' ' || s.sename, '') AS fio,
-                   gl.groupName, g.subgroupNumber,
+                   gl.groupName,
+                   COALESCE(dg.subgroupNumber, 0) AS subgroupNumber,
                    ROUND(AVG(e.grad), 2) AS avg_grade,
                    COUNT(e.grad)         AS cnt
             FROM dct_student s
-            JOIN dct_group g      ON g.id  = s.group_id
-            JOIN dct_groupList gl ON gl.id = g.group_id
+            JOIN dct_groupList gl ON gl.id = s.group_id
+            LEFT JOIN dct_group dg ON dg.id = s.subgroup_id
+                 AND dg.deleted=0
             LEFT JOIN educationProcces e
                    ON e.student_id = s.id
                   AND e.deleted = 0
                   AND e.work_id IN ({ph})
-            WHERE s.deleted = 0
+            WHERE s.deleted = 0 AND gl.deleted = 0
             GROUP BY s.id
             ORDER BY avg_grade DESC, s.family
             """,
@@ -170,8 +172,8 @@ class SummaryReportWindow(tk.Toplevel):
 
         total = len(works)
         for r in rows:
-            g_lbl = f"{r['groupName']}/{r['subgroupNumber']}" \
-                if r["subgroupNumber"] else r["groupName"]
+            g_lbl = (f"{r['groupName']}/{r['subgroupNumber']}"
+                     if r["subgroupNumber"] else r["groupName"])
             tree.insert("", tk.END, values=(
                 r["fio"], g_lbl,
                 r["avg_grade"] if r["avg_grade"] is not None else "—",
