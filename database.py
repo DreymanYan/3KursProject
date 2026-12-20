@@ -86,7 +86,7 @@ def get_connection() -> sqlite3.Connection:
 
 
 def _migrate_if_needed(conn: sqlite3.Connection) -> None:
-    """Пересоздать таблицы, если схема устарела (dct_student без subgroup_id)."""
+    """Пересоздаёт таблицы, если схема устарела (без dct_student.subgroup_id)."""
     try:
         rows = conn.execute("PRAGMA table_info(dct_student)").fetchall()
     except sqlite3.Error:
@@ -108,12 +108,38 @@ def _migrate_if_needed(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _migrate_student_subgroups(conn: sqlite3.Connection) -> None:
+    """Привязывает студентов с subgroup_id=0 к базовой записи их группы."""
+    try:
+        rows = conn.execute(
+            "SELECT id, group_id FROM dct_student "
+            "WHERE subgroup_id=0 AND deleted=0").fetchall()
+    except sqlite3.Error:
+        return
+    if not rows:
+        return
+    changed = False
+    for r in rows:
+        base = conn.execute(
+            "SELECT id FROM dct_group WHERE group_id=? AND deleted=0 "
+            "AND subgroupNumber=0 ORDER BY id LIMIT 1",
+            (r["group_id"],)).fetchone()
+        if base:
+            conn.execute(
+                "UPDATE dct_student SET subgroup_id=? WHERE id=?",
+                (base["id"], r["id"]))
+            changed = True
+    if changed:
+        conn.commit()
+
+
 def init_db() -> None:
     conn = get_connection()
     try:
         _migrate_if_needed(conn)
         conn.executescript(SCHEMA)
         conn.commit()
+        _migrate_student_subgroups(conn)
     finally:
         conn.close()
 

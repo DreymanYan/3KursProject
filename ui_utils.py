@@ -31,17 +31,23 @@ class CalendarDialog(tk.Toplevel):
         self.title("Выбор даты")
         self.resizable(False, False)
         self.result: str | None = None
-        try:
-            self._current = (
-                datetime.strptime(initial, "%Y-%m-%d")
-                if initial else datetime.now())
-        except ValueError:
-            self._current = datetime.now()
+        self._current = self._parse_initial(initial)
         self._build()
         self.transient(master)
         self.update_idletasks()
         self.grab_set()
         self.wait_window()
+
+    @staticmethod
+    def _parse_initial(initial):
+        if not initial:
+            return datetime.now()
+        for fmt in ("%Y-%m-%d", "%d.%m.%Y"):
+            try:
+                return datetime.strptime(initial, fmt)
+            except ValueError:
+                continue
+        return datetime.now()
 
     def _build(self) -> None:
         header = ttk.Frame(self, padding=5)
@@ -104,13 +110,14 @@ class CalendarDialog(tk.Toplevel):
         self._render()
 
     def _select(self, day) -> None:
-        self.result = day.strftime("%Y-%m-%d")
+        self.result = day.strftime("%d.%m.%Y")
         self.destroy()
 
 
 def parse_date_safe(text: str):
+    """Принимает dd.MM.yyyy или YYYY-MM-DD. Возвращает YYYY-MM-DD или None."""
     text = (text or "").strip()
-    for fmt in ("%Y-%m-%d", "%d.%m.%Y"):
+    for fmt in ("%d.%m.%Y", "%Y-%m-%d"):
         try:
             return datetime.strptime(text, fmt).strftime("%Y-%m-%d")
         except ValueError:

@@ -12,6 +12,7 @@ from ui_exam import ExamWindow
 from ui_dicts import (
     GroupEditorWindow, DiscWorkEditorWindow, StudentEditorWindow,
 )
+from ui_reports import GroupReportWindow, SummaryReportWindow
 
 ALL = "…"
 
@@ -46,7 +47,6 @@ class MainWindow(tk.Tk):
 
     # ---------------- раскладка ----------------
     def _build_layout(self):
-        # Верхняя панель: действие + отчёты
         top = ttk.Frame(self, padding=(10, 10, 10, 0))
         top.pack(fill=tk.X)
 
@@ -64,13 +64,8 @@ class MainWindow(tk.Tk):
                    command=self._open_summary_report,
                    width=23).pack(side=tk.LEFT, padx=2)
 
-        # Фильтры
         self._build_filters()
-
-        # Записи
         self._build_records()
-
-        # Справочники внизу
         self._build_dictionaries_bar()
 
     def _build_dictionaries_bar(self):
