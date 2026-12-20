@@ -3,11 +3,13 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 from repos import (
-    GroupListRepo, GroupRepo, DiscRepo, WorkRepo, StudentRepo, group_label,
+    GroupListRepo, GroupRepo, DiscRepo, WorkRepo, StudentRepo,
+    group_label, ValidationError,
+)
+from constants import (
+    ALL, GRADE_TYPE_NUMERIC, GRADE_TYPE_PASSFAIL, GRADE_TYPE_LABELS,
 )
 from ui_utils import open_modal
-
-ALL = "…"
 
 
 # ==================== ГРУППЫ ====================
@@ -16,12 +18,12 @@ class GroupEditorWindow(tk.Toplevel):
         super().__init__(master)
         self.title("Справочник групп")
         self.geometry("1080x700")
-        self._current_group_list_id: int | None = None
-        self._current_subgroup_id: int | None = None
+        self._current_group_list_id = None
+        self._current_subgroup_id = None
         self._build()
         self._refresh_groups()
 
-    def _build(self) -> None:
+    def _build(self):
         flt = ttk.Frame(self, padding=(10, 10, 10, 0))
         flt.pack(fill=tk.X)
         ttk.Label(flt, text="Год поступления:").pack(side=tk.LEFT)
@@ -114,14 +116,14 @@ class GroupEditorWindow(tk.Toplevel):
         self.stud_tree.column("budget", width=80, anchor="center")
         self.stud_tree.pack(fill=tk.BOTH, expand=True)
 
-    def _refresh_years(self) -> None:
+    def _refresh_years(self):
         years = sorted({gl["startYear"] for gl in GroupListRepo.all()},
                        reverse=True)
         self.year_cb["values"] = [ALL] + [str(y) for y in years]
         if not self.year_cb.get():
             self.year_cb.current(0)
 
-    def _refresh_groups(self) -> None:
+    def _refresh_groups(self):
         self._refresh_years()
         year = self.year_cb.get()
         full = self.full_cb.get()
@@ -143,7 +145,7 @@ class GroupEditorWindow(tk.Toplevel):
         self.edit_btn.configure(state="disabled")
         self._on_group_select()
 
-    def _sync_split_state(self) -> None:
+    def _sync_split_state(self):
         if self._current_group_list_id is None:
             self.split_var.set(False)
             self.split_chk.configure(state="disabled")
@@ -155,7 +157,7 @@ class GroupEditorWindow(tk.Toplevel):
         self.add_sub_btn.configure(
             state="normal" if is_split else "disabled")
 
-    def _on_group_select(self, _e=None) -> None:
+    def _on_group_select(self, _e=None):
         sel = self.group_tree.selection()
         if not sel:
             self._current_group_list_id = None
@@ -170,7 +172,7 @@ class GroupEditorWindow(tk.Toplevel):
         self._sync_split_state()
         self._refresh_subgroups()
 
-    def _refresh_subgroups(self) -> None:
+    def _refresh_subgroups(self):
         for iid in self.sub_tree.get_children():
             self.sub_tree.delete(iid)
         if self._current_group_list_id is None:
@@ -187,7 +189,7 @@ class GroupEditorWindow(tk.Toplevel):
             self.sub_tree.insert("", tk.END, iid=s["id"],
                                   values=(label, cnt))
 
-    def _on_split_toggle(self) -> None:
+    def _on_split_toggle(self):
         if self._current_group_list_id is None:
             return
         try:
@@ -195,7 +197,7 @@ class GroupEditorWindow(tk.Toplevel):
                 GroupRepo.enable_split(self._current_group_list_id)
             else:
                 GroupRepo.disable_split(self._current_group_list_id)
-        except ValueError as exc:
+        except ValidationError as exc:
             messagebox.showerror("Ошибка", str(exc))
             self.split_var.set(not self.split_var.get())
             return
@@ -203,7 +205,7 @@ class GroupEditorWindow(tk.Toplevel):
         self._refresh_subgroups()
         self._refresh_students()
 
-    def _add_subgroup(self) -> None:
+    def _add_subgroup(self):
         if self._current_group_list_id is None:
             return
         subs = GroupRepo.by_group_list(self._current_group_list_id)
@@ -212,11 +214,15 @@ class GroupEditorWindow(tk.Toplevel):
                 "Подтверждение",
                 f"Добавить подгруппу с номером {new_num}?"):
             return
-        GroupRepo.add_subgroup(self._current_group_list_id)
+        try:
+            GroupRepo.add_subgroup(self._current_group_list_id)
+        except ValidationError as exc:
+            messagebox.showerror("Ошибка", str(exc))
+            return
         self._sync_split_state()
         self._refresh_subgroups()
 
-    def _delete_subgroup(self) -> None:
+    def _delete_subgroup(self):
         if self._current_subgroup_id is None:
             return
         sub = GroupRepo.get(self._current_subgroup_id)
@@ -239,14 +245,14 @@ class GroupEditorWindow(tk.Toplevel):
         self._sync_split_state()
         self._refresh_subgroups()
 
-    def _on_subgroup_select(self, _e=None) -> None:
+    def _on_subgroup_select(self, _e=None):
         sel = self.sub_tree.selection()
         self._current_subgroup_id = int(sel[0]) if sel else None
         self.del_sub_btn.configure(
             state="normal" if self._current_subgroup_id else "disabled")
         self._refresh_students()
 
-    def _refresh_students(self) -> None:
+    def _refresh_students(self):
         for iid in self.stud_tree.get_children():
             self.stud_tree.delete(iid)
         if self._current_subgroup_id is None:
@@ -257,19 +263,19 @@ class GroupEditorWindow(tk.Toplevel):
                 "", tk.END, iid=s["id"],
                 values=(fio, "Да" if s["budgetForm"] else "Нет"))
 
-    def _clear_sub_tree(self) -> None:
+    def _clear_sub_tree(self):
         for iid in self.sub_tree.get_children():
             self.sub_tree.delete(iid)
 
-    def _clear_stud_tree(self) -> None:
+    def _clear_stud_tree(self):
         for iid in self.stud_tree.get_children():
             self.stud_tree.delete(iid)
 
-    def _add_group(self) -> None:
+    def _add_group(self):
         dlg = GroupDialog(self, on_saved=self._refresh_groups)
         open_modal(self, dlg)
 
-    def _edit_group(self) -> None:
+    def _edit_group(self):
         if self._current_group_list_id is None:
             return
         dlg = GroupDialog(self, group_id=self._current_group_list_id,
@@ -296,7 +302,7 @@ class GroupDialog(tk.Toplevel):
         if group_id:
             self._load()
 
-    def _build(self) -> None:
+    def _build(self):
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill=tk.BOTH, expand=True)
 
@@ -339,7 +345,7 @@ class GroupDialog(tk.Toplevel):
         ttk.Button(btns, text="Отмена",
                    command=self.destroy).pack(side=tk.RIGHT, padx=4)
 
-    def _load(self) -> None:
+    def _load(self):
         g = GroupListRepo.get(self.group_id)
         if not g:
             return
@@ -349,7 +355,7 @@ class GroupDialog(tk.Toplevel):
         if g["note"]:
             self.note_e.insert(0, g["note"])
 
-    def _save(self) -> None:
+    def _save(self):
         name = self.name_e.get().strip()
         if not name:
             messagebox.showwarning("Внимание", "Укажите название")
@@ -368,7 +374,7 @@ class GroupDialog(tk.Toplevel):
                 GroupListRepo.create(
                     name, year, int(self.full_var.get()),
                     self.note_e.get().strip())
-        except ValueError as exc:
+        except ValidationError as exc:
             messagebox.showerror("Ошибка", str(exc))
             return
         if self.on_saved:
@@ -382,12 +388,12 @@ class DiscWorkEditorWindow(tk.Toplevel):
         super().__init__(master)
         self.title("Справочник учебных работ")
         self.geometry("1020x660")
-        self._current_disc_id: int | None = None
-        self._current_work_id: int | None = None
+        self._current_disc_id = None
+        self._current_work_id = None
         self._build()
         self._refresh_discs()
 
-    def _build(self) -> None:
+    def _build(self):
         main = ttk.PanedWindow(self, orient=tk.HORIZONTAL)
         main.pack(fill=tk.BOTH, expand=True, padx=10, pady=10)
 
@@ -406,12 +412,14 @@ class DiscWorkEditorWindow(tk.Toplevel):
         d_wrap = ttk.Frame(left)
         d_wrap.pack(fill=tk.BOTH, expand=True)
         self.disc_tree = ttk.Treeview(
-            d_wrap, columns=("name", "stage"), show="headings",
-            selectmode="browse")
+            d_wrap, columns=("name", "stage", "gradeType"),
+            show="headings", selectmode="browse")
         self.disc_tree.heading("name", text="Дисциплина")
         self.disc_tree.heading("stage", text="Курс")
-        self.disc_tree.column("name", width=230)
-        self.disc_tree.column("stage", width=60, anchor="center")
+        self.disc_tree.heading("gradeType", text="Шкала")
+        self.disc_tree.column("name", width=200)
+        self.disc_tree.column("stage", width=50, anchor="center")
+        self.disc_tree.column("gradeType", width=110, anchor="center")
         self.disc_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
         sb = ttk.Scrollbar(d_wrap, orient=tk.VERTICAL,
                             command=self.disc_tree.yview)
@@ -451,17 +459,19 @@ class DiscWorkEditorWindow(tk.Toplevel):
         self.work_tree.configure(yscrollcommand=sb2.set)
         self.work_tree.bind("<<TreeviewSelect>>", self._on_work_select)
 
-    def _refresh_discs(self) -> None:
+    def _refresh_discs(self):
         for iid in self.disc_tree.get_children():
             self.disc_tree.delete(iid)
         for d in DiscRepo.all(order_by="discName"):
+            scale = GRADE_TYPE_LABELS.get(d["gradeType"], d["gradeType"])
             self.disc_tree.insert("", tk.END, iid=d["id"],
-                                    values=(d["discName"], d["stageYear"]))
+                                    values=(d["discName"], d["stageYear"],
+                                            scale))
         self._current_disc_id = None
         self.edit_disc_btn.configure(state="disabled")
         self._on_disc_select()
 
-    def _on_disc_select(self, _e=None) -> None:
+    def _on_disc_select(self, _e=None):
         sel = self.disc_tree.selection()
         self._current_disc_id = int(sel[0]) if sel else None
         has = self._current_disc_id is not None
@@ -469,7 +479,7 @@ class DiscWorkEditorWindow(tk.Toplevel):
         self.add_work_btn.configure(state="normal" if has else "disabled")
         self._refresh_works()
 
-    def _refresh_works(self) -> None:
+    def _refresh_works(self):
         for iid in self.work_tree.get_children():
             self.work_tree.delete(iid)
         self._current_work_id = None
@@ -482,31 +492,31 @@ class DiscWorkEditorWindow(tk.Toplevel):
                 values=(w["workName"], w["workDescription"] or "",
                         w["note"] or ""))
 
-    def _on_work_select(self, _e=None) -> None:
+    def _on_work_select(self, _e=None):
         sel = self.work_tree.selection()
         self._current_work_id = int(sel[0]) if sel else None
         self.edit_work_btn.configure(
             state="normal" if self._current_work_id else "disabled")
 
-    def _add_disc(self) -> None:
+    def _add_disc(self):
         dlg = DiscDialog(self, on_saved=self._refresh_discs)
         open_modal(self, dlg)
 
-    def _edit_disc(self) -> None:
+    def _edit_disc(self):
         if self._current_disc_id is None:
             return
         dlg = DiscDialog(self, disc_id=self._current_disc_id,
                           on_saved=self._refresh_discs)
         open_modal(self, dlg)
 
-    def _add_work(self) -> None:
+    def _add_work(self):
         if self._current_disc_id is None:
             return
         dlg = WorkDialog(self, self._current_disc_id,
                           on_saved=self._refresh_works)
         open_modal(self, dlg)
 
-    def _edit_work(self) -> None:
+    def _edit_work(self):
         if self._current_work_id is None or self._current_disc_id is None:
             return
         dlg = WorkDialog(self, self._current_disc_id,
@@ -529,12 +539,12 @@ class DiscDialog(tk.Toplevel):
             self.title(f"Изменить дисциплину: {self._initial_name}")
         else:
             self.title("Добавить новую дисциплину")
-        self.geometry("380x250")
+        self.geometry("420x290")
         self._build()
         if disc_id:
             self._load()
 
-    def _build(self) -> None:
+    def _build(self):
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill=tk.BOTH, expand=True)
 
@@ -559,10 +569,18 @@ class DiscDialog(tk.Toplevel):
         self.stage_e.set(1)
         self.stage_e.grid(row=1, column=1, sticky="w", pady=4)
 
-        ttk.Label(f, text="Комментарий:").grid(
+        ttk.Label(f, text="Шкала оценок:").grid(
             row=2, column=0, sticky="w", pady=4)
+        self.gradetype_cb = ttk.Combobox(
+            f, state="readonly", width=25,
+            values=list(GRADE_TYPE_LABELS.values()))
+        self.gradetype_cb.set(GRADE_TYPE_LABELS[GRADE_TYPE_NUMERIC])
+        self.gradetype_cb.grid(row=2, column=1, sticky="w", pady=4)
+
+        ttk.Label(f, text="Комментарий:").grid(
+            row=3, column=0, sticky="w", pady=4)
         self.note_e = ttk.Entry(f, width=30)
-        self.note_e.grid(row=2, column=1, sticky="ew", pady=4)
+        self.note_e.grid(row=3, column=1, sticky="ew", pady=4)
 
         btns = ttk.Frame(outer)
         btns.pack(fill=tk.X, pady=(12, 0))
@@ -571,16 +589,25 @@ class DiscDialog(tk.Toplevel):
         ttk.Button(btns, text="Отмена",
                    command=self.destroy).pack(side=tk.RIGHT, padx=4)
 
-    def _load(self) -> None:
+    def _load(self):
         d = DiscRepo.get(self.disc_id)
         if not d:
             return
         self.name_e.insert(0, d["discName"])
         self.stage_e.set(d["stageYear"])
+        gt = d.get("gradeType") or GRADE_TYPE_NUMERIC
+        self.gradetype_cb.set(
+            GRADE_TYPE_LABELS.get(gt, GRADE_TYPE_LABELS[GRADE_TYPE_NUMERIC]))
         if d["note"]:
             self.note_e.insert(0, d["note"])
 
-    def _save(self) -> None:
+    def _grade_type_from_label(self, label):
+        for code, lbl in GRADE_TYPE_LABELS.items():
+            if lbl == label:
+                return code
+        return GRADE_TYPE_NUMERIC
+
+    def _save(self):
         name = self.name_e.get().strip()
         if not name:
             messagebox.showwarning("Внимание", "Укажите название")
@@ -590,13 +617,15 @@ class DiscDialog(tk.Toplevel):
         except ValueError:
             messagebox.showerror("Ошибка", "Курс должен быть числом")
             return
+        grade_type = self._grade_type_from_label(self.gradetype_cb.get())
         try:
             if self.disc_id:
                 DiscRepo.update(self.disc_id, name, stage,
-                                 self.note_e.get().strip())
+                                 self.note_e.get().strip(), grade_type)
             else:
-                DiscRepo.create(name, stage, self.note_e.get().strip())
-        except ValueError as exc:
+                DiscRepo.create(name, stage, self.note_e.get().strip(),
+                                 grade_type)
+        except ValidationError as exc:
             messagebox.showerror("Ошибка", str(exc))
             return
         if self.on_saved:
@@ -630,7 +659,7 @@ class WorkDialog(tk.Toplevel):
         if work_id:
             self._load()
 
-    def _build(self) -> None:
+    def _build(self):
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill=tk.BOTH, expand=True)
 
@@ -671,7 +700,7 @@ class WorkDialog(tk.Toplevel):
         ttk.Button(btns, text="Отмена",
                    command=self.destroy).pack(side=tk.RIGHT, padx=4)
 
-    def _load(self) -> None:
+    def _load(self):
         w = WorkRepo.get(self.work_id)
         if not w:
             return
@@ -681,7 +710,7 @@ class WorkDialog(tk.Toplevel):
         if w["note"]:
             self.note_e.insert(0, w["note"])
 
-    def _save(self) -> None:
+    def _save(self):
         name = self.name_e.get().strip()
         if not name:
             messagebox.showwarning("Внимание", "Укажите название работы")
@@ -694,7 +723,7 @@ class WorkDialog(tk.Toplevel):
                                  name, desc, note)
             else:
                 WorkRepo.create(self.disc_id, name, desc, note)
-        except ValueError as exc:
+        except ValidationError as exc:
             messagebox.showerror("Ошибка", str(exc))
             return
         if self.on_saved:
@@ -708,12 +737,12 @@ class StudentEditorWindow(tk.Toplevel):
         super().__init__(master)
         self.title("Список студентов")
         self.geometry("1150x720")
-        self._group_lists_filtered: list = []
-        self._subgroups_filtered: list = []
+        self._group_lists_filtered = []
+        self._subgroups_filtered = []
         self._build()
         self._refresh_all()
 
-    def _build(self) -> None:
+    def _build(self):
         top = ttk.Frame(self, padding=(10, 10, 10, 0))
         top.pack(fill=tk.X)
         ttk.Button(top, text="Добавить студента",
@@ -816,7 +845,7 @@ class StudentEditorWindow(tk.Toplevel):
                 return s
         return None
 
-    def _refresh_all(self) -> None:
+    def _refresh_all(self):
         years = sorted({gl["startYear"]
                         for gl in GroupListRepo.all()}, reverse=True)
         self.f_year["values"] = [ALL] + [str(y) for y in years]
@@ -826,7 +855,7 @@ class StudentEditorWindow(tk.Toplevel):
         self._refresh_subgroup_options()
         self._refresh_list()
 
-    def _on_filter_change(self, kind: str) -> None:
+    def _on_filter_change(self, kind):
         if kind in ("year", "full"):
             self._refresh_group_options()
             self._refresh_subgroup_options()
@@ -834,7 +863,7 @@ class StudentEditorWindow(tk.Toplevel):
             self._refresh_subgroup_options()
         self._refresh_list()
 
-    def _refresh_group_options(self) -> None:
+    def _refresh_group_options(self):
         year = self._get_year()
         full = self._get_full()
         group_lists = GroupListRepo.all(order_by="groupName")
@@ -850,7 +879,7 @@ class StudentEditorWindow(tk.Toplevel):
         if self.f_group.get() not in values:
             self.f_group.set(ALL)
 
-    def _refresh_subgroup_options(self) -> None:
+    def _refresh_subgroup_options(self):
         gl_id = self._get_group_list_id()
         if gl_id is None:
             self._subgroups_filtered = []
@@ -873,7 +902,7 @@ class StudentEditorWindow(tk.Toplevel):
         if self.f_sub.get() not in labels:
             self.f_sub.set(ALL)
 
-    def _refresh_list(self) -> None:
+    def _refresh_list(self):
         year = self._get_year()
         full = self._get_full()
         gl_id = self._get_group_list_id()
@@ -902,7 +931,7 @@ class StudentEditorWindow(tk.Toplevel):
                                           r["subgroupNumber"]),
                         form, budg))
 
-    def _add(self) -> None:
+    def _add(self):
         dlg = StudentDialog(
             self, on_saved=self._refresh_list,
             preset_year=self._get_year(),
@@ -910,7 +939,7 @@ class StudentEditorWindow(tk.Toplevel):
             preset_group_id=self._get_group_list_id())
         open_modal(self, dlg)
 
-    def _edit(self) -> None:
+    def _edit(self):
         sel = self.tree.selection()
         if not sel:
             messagebox.showwarning("Внимание", "Выберите студента")
@@ -936,13 +965,13 @@ class StudentDialog(tk.Toplevel):
         self._preset_year = preset_year
         self._preset_full = preset_full
         self._preset_group_id = preset_group_id
-        self._group_lists: list = []
-        self._subgroups: list = []
+        self._group_lists = []
+        self._subgroups = []
         self._build()
         self._init_filters()
         self._load_student()
 
-    def _build(self) -> None:
+    def _build(self):
         outer = ttk.Frame(self, padding=12)
         outer.pack(fill=tk.BOTH, expand=True)
 
@@ -1020,7 +1049,7 @@ class StudentDialog(tk.Toplevel):
         ttk.Button(btns, text="Отмена",
                    command=self.destroy).pack(side=tk.RIGHT, padx=4)
 
-    def _init_filters(self) -> None:
+    def _init_filters(self):
         years = sorted({gl["startYear"]
                         for gl in GroupListRepo.all()}, reverse=True)
         self.year_cb["values"] = [str(y) for y in years]
@@ -1044,22 +1073,22 @@ class StudentDialog(tk.Toplevel):
             self.group_cb.current(0)
         self._refresh_subgroups()
 
-    def _on_year_changed(self) -> None:
+    def _on_year_changed(self):
         self._refresh_groups()
         if self._group_lists:
             self.group_cb.current(0)
         self._refresh_subgroups()
 
-    def _on_form_changed(self) -> None:
+    def _on_form_changed(self):
         self._refresh_groups()
         if self._group_lists:
             self.group_cb.current(0)
         self._refresh_subgroups()
 
-    def _on_group_changed(self) -> None:
+    def _on_group_changed(self):
         self._refresh_subgroups()
 
-    def _refresh_groups(self) -> None:
+    def _refresh_groups(self):
         try:
             year = (int(self.year_cb.get())
                     if self.year_cb.get() else None)
@@ -1076,22 +1105,16 @@ class StudentDialog(tk.Toplevel):
         self._group_lists = group_lists
         self.group_cb["values"] = [gl["groupName"] for gl in group_lists]
 
-    def _refresh_subgroups(self) -> None:
-        idx = self.group_cb.current()
-        if idx < 0 or idx >= len(self._group_lists):
-            self._subgroups = []
-            self.sub_cb["values"] = []
-            self.sub_cb.set("")
-            return
-        gl_id = self._group_lists[idx]["id"]
-        subs = GroupRepo.by_group_list(gl_id)
+    def _compute_subgroup_options(self, group_list_id, student_id=None):
+        """Возвращает (labels, subgroups) — вынесено для читаемости."""
+        subs = GroupRepo.by_group_list(group_list_id)
         proper = [s for s in subs if s["subgroupNumber"] > 0]
         if proper:
             labels = [f"Подгруппа {s['subgroupNumber']}" for s in proper]
-            self._subgroups = list(proper)
-            # Для редактирования — если студент в базе, вернуть опцию
-            if self.student_id:
-                st = StudentRepo.get(self.student_id)
+            subgroups = list(proper)
+            # Для редактирования: если студент сидит в базе, добавляем опцию
+            if student_id:
+                st = StudentRepo.get(student_id)
                 if st and st["subgroup_id"]:
                     sub_row = GroupRepo.get(st["subgroup_id"])
                     if sub_row and sub_row["subgroupNumber"] == 0:
@@ -1100,21 +1123,29 @@ class StudentDialog(tk.Toplevel):
                              if s["subgroupNumber"] == 0), None)
                         if base:
                             labels.append("(без подгруппы)")
-                            self._subgroups.append(base)
-        else:
-            base = next((s for s in subs
-                         if s["subgroupNumber"] == 0), None)
-            if base:
-                labels = ["(без подгруппы)"]
-                self._subgroups = [base]
-            else:
-                labels = []
-                self._subgroups = []
+                            subgroups.append(base)
+            return labels, subgroups
+        base = next((s for s in subs if s["subgroupNumber"] == 0), None)
+        if base:
+            return ["(без подгруппы)"], [base]
+        return [], []
+
+    def _refresh_subgroups(self):
+        idx = self.group_cb.current()
+        if idx < 0 or idx >= len(self._group_lists):
+            self._subgroups = []
+            self.sub_cb["values"] = []
+            self.sub_cb.set("")
+            return
+        gl_id = self._group_lists[idx]["id"]
+        labels, subgroups = self._compute_subgroup_options(
+            gl_id, self.student_id)
+        self._subgroups = subgroups
         self.sub_cb["values"] = labels
         if labels:
             self.sub_cb.current(0)
 
-    def _load_student(self) -> None:
+    def _load_student(self):
         if not self.student_id:
             return
         s = StudentRepo.get(self.student_id)
@@ -1154,7 +1185,7 @@ class StudentDialog(tk.Toplevel):
         except ValueError:
             pass
 
-    def _save(self) -> None:
+    def _save(self):
         family = self.family_e.get().strip()
         name = self.name_e.get().strip()
         if not family or not name:
@@ -1186,7 +1217,10 @@ class StudentDialog(tk.Toplevel):
                     int(self.budget_var.get()),
                     self.vk_e.get().strip(), self.git_e.get().strip(),
                     self.note_e.get().strip())
-        except Exception as exc:  # noqa: BLE001
+        except ValidationError as exc:
+            messagebox.showerror("Ошибка", str(exc))
+            return
+        except Exception as exc:
             messagebox.showerror("Ошибка", str(exc))
             return
         if self.on_saved:

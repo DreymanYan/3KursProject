@@ -1,26 +1,24 @@
-"""Отчёты."""
+"""Отчёты: ведомость и сводка. SQL вынесен в ReportRepo."""
 import tkinter as tk
 from tkinter import ttk, messagebox
 
-from database import fetch, fetch_one
 from repos import (
-    DiscRepo, GroupListRepo, StudentRepo, WorkRepo, GRADE_TO_LABEL,
+    DiscRepo, GroupListRepo, ReportRepo, avg_numeric,
+)
+from constants import (
+    GRADE_TO_LABEL, GRADE_TYPE_PASSFAIL,
 )
 
 
 class GroupReportWindow(tk.Toplevel):
-    """Ведомость по группе.
-
-    Фильтры:
-      • Год поступления  (обязателен)
-      • Группа           (обязателен, без подгрупп)
-      • Дисциплина       (опционально; «…» = все дисциплины)
-    """
+    """Ведомость по группе: матрица студенты × работы."""
 
     def __init__(self, master):
         super().__init__(master)
         self.title("Ведомость по группе")
         self.geometry("1200x700")
+        self._groups = []
+        self._discs = []
         self._build()
         self._load_options()
 
@@ -89,21 +87,12 @@ class GroupReportWindow(tk.Toplevel):
 
         di = self.disc_cb.current()
         discipline = self._discs[di - 1] if di > 0 else None
+        disc_id = discipline["id"] if discipline else None
 
-        # Студенты группы (без подгрупп)
-        students = fetch(
-            "SELECT * FROM dct_student WHERE group_id=? AND deleted=0 "
-            "ORDER BY family, name", (group["id"],))
-
-        # Работы
-        if discipline:
-            works = fetch(
-                "SELECT * FROM dct_work WHERE disc_id=? AND deleted=0 "
-                "ORDER BY id", (discipline["id"],))
-        else:
-            works = fetch(
-                "SELECT * FROM dct_work WHERE deleted=0 "
-                "ORDER BY disc_id, id")
+        # Один запрос на все данные (п. 1.3 — без N+1)
+        students = ReportRepo.group_students(group["id"])
+        works = ReportRepo.works_for_disc(disc_id)
+        marks = ReportRepo.marks_for_group(group["id"], disc_id)
 
         for w in self.table_frame.winfo_children():
             w.destroy()
@@ -120,21 +109,20 @@ class GroupReportWindow(tk.Toplevel):
         tree.column("avg", width=120, anchor="center")
 
         for s in students:
-            fio = f"{s['family']} {s['name']} {s['sename'] or ''}".strip()
+            fio = s["fio"]
             values = [fio]
-            grades = []
+            # Собираем все оценки по студенту (только числовые для среднего)
+            numeric_grades = []
             for w in works:
-                row = fetch_one(
-                    "SELECT grad FROM educationProcces "
-                    "WHERE student_id=? AND work_id=? AND deleted=0",
-                    (s["id"], w["id"]))
-                if row and row["grad"] is not None:
-                    values.append(GRADE_TO_LABEL.get(row["grad"], ""))
-                    grades.append(row["grad"])
-                else:
+                g = marks.get((s["id"], w["id"]))
+                if g is None:
                     values.append("—")
-            values.append(
-                f"{sum(grades) / len(grades):.2f}" if grades else "—")
+                else:
+                    values.append(GRADE_TO_LABEL.get(g, ""))
+                    if g in (2, 3, 4, 5):
+                        numeric_grades.append(g)
+            avg = avg_numeric(numeric_grades)
+            values.append(f"{avg:.2f}" if avg is not None else "—")
             tree.insert("", tk.END, values=values)
 
         sb = ttk.Scrollbar(self.table_frame, orient=tk.VERTICAL,
@@ -145,18 +133,14 @@ class GroupReportWindow(tk.Toplevel):
 
 
 class SummaryReportWindow(tk.Toplevel):
-    """Сводный отчёт успеваемости группы.
-
-    Фильтры (все обязательны):
-      • Дисциплина
-      • Год поступления
-      • Группа (без подгрупп)
-    """
+    """Сводный отчёт: средние баллы / зачёты по дисциплине для группы."""
 
     def __init__(self, master):
         super().__init__(master)
         self.title("Сводный отчёт успеваемости группы")
         self.geometry("1200x700")
+        self._discs = []
+        self._groups = []
         self._build()
         self._load_options()
 
@@ -167,8 +151,6 @@ class SummaryReportWindow(tk.Toplevel):
         ttk.Label(top, text="Дисциплина:").pack(side=tk.LEFT)
         self.disc_cb = ttk.Combobox(top, state="readonly", width=30)
         self.disc_cb.pack(side=tk.LEFT, padx=5)
-        self.disc_cb.bind("<<ComboboxSelected>>",
-                           lambda e: self._on_disc())
 
         ttk.Label(top, text="Год поступления:").pack(
             side=tk.LEFT, padx=(15, 0))
@@ -204,10 +186,6 @@ class SummaryReportWindow(tk.Toplevel):
         self.group_cb["values"] = []
         self.group_cb.set("")
 
-    def _on_disc(self):
-        # Дисциплина не влияет на список лет/групп — просто игнорируем
-        pass
-
     def _on_year(self):
         v = self.year_cb.get()
         try:
@@ -240,56 +218,46 @@ class SummaryReportWindow(tk.Toplevel):
         discipline = self._discs[di]
         group = self._groups[gi]
 
-        works = fetch(
-            "SELECT * FROM dct_work WHERE disc_id=? AND deleted=0 "
-            "ORDER BY id", (discipline["id"],))
-        if not works:
+        # Один запрос на все оценки (без N+1) — ReportRepo
+        students, by_student, total = ReportRepo.group_summary(
+            group["id"], discipline["id"])
+
+        if total == 0:
             messagebox.showinfo("Информация",
                                  "По дисциплине ещё нет работ")
             return
 
-        work_ids = tuple(w["id"] for w in works)
-        ph = ",".join("?" for _ in work_ids)
-        rows = fetch(
-            f"""
-            SELECT s.id,
-                   s.family || ' ' || s.name
-                       || COALESCE(' ' || s.sename, '') AS fio,
-                   ROUND(AVG(e.grad), 2) AS avg_grade,
-                   COUNT(e.grad) AS cnt
-            FROM dct_student s
-            LEFT JOIN educationProcces e
-                   ON e.student_id = s.id
-                  AND e.deleted = 0
-                  AND e.work_id IN ({ph})
-            WHERE s.group_id = ? AND s.deleted = 0
-            GROUP BY s.id
-            ORDER BY avg_grade DESC, s.family
-            """,
-            work_ids + (group["id"],))
-
         for w in self.table_frame.winfo_children():
             w.destroy()
+
+        is_passfail = discipline.get("gradeType") == GRADE_TYPE_PASSFAIL
+        avg_col_title = ("Зачёт" if is_passfail else "Средний балл")
 
         cols = ("fio", "group", "avg", "cnt")
         tree = ttk.Treeview(self.table_frame, columns=cols,
                              show="headings")
         tree.heading("fio", text="Студент")
         tree.heading("group", text="Группа")
-        tree.heading("avg", text="Средний балл")
+        tree.heading("avg", text=avg_col_title)
         tree.heading("cnt", text="Сдано работ")
         tree.column("fio", width=300)
         tree.column("group", width=180, anchor="center")
         tree.column("avg", width=150, anchor="center")
         tree.column("cnt", width=150, anchor="center")
 
-        total = len(works)
-        for r in rows:
+        for s in students:
+            grades = by_student.get(s["id"], [])
+            if is_passfail:
+                passed = sum(1 for g in grades if g == 1)
+                avg_str = f"{passed}/{len(grades)}" if grades else "—"
+            else:
+                avg = avg_numeric(grades)
+                avg_str = f"{avg:.2f}" if avg is not None else "—"
             tree.insert("", tk.END, values=(
-                r["fio"],
+                s["fio"],
                 group["groupName"],
-                r["avg_grade"] if r["avg_grade"] is not None else "—",
-                f"{r['cnt']}/{total}",
+                avg_str,
+                f"{len(grades)}/{total}",
             ))
 
         sb = ttk.Scrollbar(self.table_frame, orient=tk.VERTICAL,

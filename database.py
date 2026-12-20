@@ -1,11 +1,11 @@
-"""Инициализация БД и вспомогательные функции доступа к SQLite."""
+"""Работа с базой данных SQLite: схема, миграции, низкоуровневые запросы."""
 import os
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime
 
 DB_PATH = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "data", "study.db"
-)
+    os.path.dirname(os.path.abspath(__file__)), "data", "study.db")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS dct_groupList (
@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS dct_disc (
     deleted      INTEGER NOT NULL DEFAULT 0,
     discName     TEXT NOT NULL,
     stageYear    INTEGER NOT NULL CHECK(stageYear BETWEEN 1 AND 6),
+    gradeType    TEXT NOT NULL DEFAULT 'numeric',
     note         TEXT
 );
 
@@ -60,7 +61,7 @@ CREATE TABLE IF NOT EXISTS dct_student (
     note         TEXT
 );
 
-CREATE TABLE IF NOT EXISTS educationProcces (
+CREATE TABLE IF NOT EXISTS education_process (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     update_date  TEXT NOT NULL,
     deleted      INTEGER NOT NULL DEFAULT 0,
@@ -73,11 +74,13 @@ CREATE TABLE IF NOT EXISTS educationProcces (
 """
 
 
-def now_str() -> str:
+def now_str():
+    """Текущая дата-время в формате БД."""
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def get_connection() -> sqlite3.Connection:
+def get_connection():
+    """Открыть соединение с включёнными внешними ключами."""
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
@@ -85,66 +88,104 @@ def get_connection() -> sqlite3.Connection:
     return conn
 
 
-def _migrate_if_needed(conn: sqlite3.Connection) -> None:
-    """Пересоздаёт таблицы, если схема устарела (без dct_student.subgroup_id)."""
+@contextmanager
+def db_session():
+    """Транзакция: commit при успехе, rollback при исключении."""
+    conn = get_connection()
     try:
-        rows = conn.execute("PRAGMA table_info(dct_student)").fetchall()
-    except sqlite3.Error:
-        return
-    if not rows:
-        return
-    col_names = [r["name"] for r in rows]
-    if "subgroup_id" in col_names:
-        return
-    print("⚠ Старая схема БД (без dct_student.subgroup_id) — пересоздаём.")
-    conn.executescript("""
-        DROP TABLE IF EXISTS educationProcces;
-        DROP TABLE IF EXISTS dct_student;
-        DROP TABLE IF EXISTS dct_work;
-        DROP TABLE IF EXISTS dct_disc;
-        DROP TABLE IF EXISTS dct_group;
-        DROP TABLE IF EXISTS dct_groupList;
-    """)
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------
+#  Вспомогательные функции для миграций
+# ---------------------------------------------------------------
+def _table_exists(conn, name):
+    row = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+        (name,)).fetchone()
+    return row is not None
+
+
+def _columns(conn, table):
+    """Список имён колонок таблицы (пустой список, если таблицы нет)."""
+    return [r["name"] for r in conn.execute(f"PRAGMA table_info({table})")]
+
+
+def _rename_education_table(conn):
+    """В старых версиях была опечатка в имени таблицы. Исправляем."""
+    if _table_exists(conn, "educationProcces") and \
+            not _table_exists(conn, "education_process"):
+        conn.execute(
+            "ALTER TABLE educationProcces RENAME TO education_process")
+        conn.commit()
+
+
+def _add_missing_columns(conn):
+    """Добавляем новые колонки в существующие таблицы (без потери данных)."""
+    cols = _columns(conn, "dct_student")
+    if cols and "subgroup_id" not in cols:
+        conn.execute(
+            "ALTER TABLE dct_student "
+            "ADD COLUMN subgroup_id INTEGER NOT NULL DEFAULT 0")
+
+    cols = _columns(conn, "dct_disc")
+    if cols and "gradeType" not in cols:
+        conn.execute(
+            "ALTER TABLE dct_disc "
+            "ADD COLUMN gradeType TEXT NOT NULL DEFAULT 'numeric'")
     conn.commit()
 
 
-def _migrate_student_subgroups(conn: sqlite3.Connection) -> None:
-    """Привязывает студентов с subgroup_id=0 к базовой записи их группы."""
-    try:
-        rows = conn.execute(
-            "SELECT id, group_id FROM dct_student "
-            "WHERE subgroup_id=0 AND deleted=0").fetchall()
-    except sqlite3.Error:
-        return
+def _fix_orphan_students(conn):
+    """Студенты, ссылающиеся на удалённую подгруппу, переносятся в базовую."""
+    rows = conn.execute(
+        "SELECT s.id, s.group_id FROM dct_student s "
+        "WHERE s.deleted=0 AND NOT EXISTS ("
+        "  SELECT 1 FROM dct_group g "
+        "  WHERE g.id=s.subgroup_id AND g.deleted=0)"
+    ).fetchall()
     if not rows:
         return
-    changed = False
     for r in rows:
         base = conn.execute(
             "SELECT id FROM dct_group WHERE group_id=? AND deleted=0 "
             "AND subgroupNumber=0 ORDER BY id LIMIT 1",
             (r["group_id"],)).fetchone()
-        if base:
-            conn.execute(
-                "UPDATE dct_student SET subgroup_id=? WHERE id=?",
-                (base["id"], r["id"]))
-            changed = True
-    if changed:
-        conn.commit()
+        if base is None:
+            # На всякий случай создаём базу
+            cur = conn.execute(
+                "INSERT INTO dct_group "
+                "(update_date, deleted, group_id, subgroupNumber) "
+                "VALUES (?, 0, ?, 0)", (now_str(), r["group_id"]))
+            base_id = cur.lastrowid
+        else:
+            base_id = base["id"]
+        conn.execute(
+            "UPDATE dct_student SET subgroup_id=? WHERE id=?",
+            (base_id, r["id"]))
+    conn.commit()
 
 
-def init_db() -> None:
+def init_db():
+    """Создаёт таблицы, если их ещё нет."""
     conn = get_connection()
     try:
-        _migrate_if_needed(conn)
         conn.executescript(SCHEMA)
         conn.commit()
-        _migrate_student_subgroups(conn)
     finally:
         conn.close()
 
 
-def execute(query: str, params: tuple = ()) -> int:
+# ---------------------------------------------------------------
+#  Низкоуровневые хелперы
+# ---------------------------------------------------------------
+def execute(query, params=()):
     conn = get_connection()
     try:
         cur = conn.execute(query, params)
@@ -154,7 +195,7 @@ def execute(query: str, params: tuple = ()) -> int:
         conn.close()
 
 
-def fetch(query: str, params: tuple = ()) -> list:
+def fetch(query, params=()):
     conn = get_connection()
     try:
         return [dict(r) for r in conn.execute(query, params).fetchall()]
@@ -162,7 +203,7 @@ def fetch(query: str, params: tuple = ()) -> list:
         conn.close()
 
 
-def fetch_one(query: str, params: tuple = ()):
+def fetch_one(query, params=()):
     conn = get_connection()
     try:
         row = conn.execute(query, params).fetchone()

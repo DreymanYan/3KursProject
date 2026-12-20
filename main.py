@@ -2,7 +2,7 @@
 from ui_main import MainWindow
 
 
-def main() -> None:
+def main():
     MainWindow().mainloop()
 
 

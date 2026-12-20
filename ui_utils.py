@@ -5,8 +5,8 @@ from datetime import datetime
 from tkinter import ttk
 
 
-def open_modal(parent, window: tk.Toplevel) -> None:
-    """Сделать окно модальным по отношению к parent и дождаться закрытия."""
+def open_modal(parent, window):
+    """Сделать окно модальным по отношению к parent."""
     try:
         window.transient(parent)
         window.update_idletasks()
@@ -22,12 +22,8 @@ def open_modal(parent, window: tk.Toplevel) -> None:
         pass
 
 
-def make_date_input(parent, initial: str = "", width: int = 14):
-    """Entry + приклеенная кнопка-календарь.
-
-    Возвращает (frame, entry, btn, var). Кнопка и поле визуально
-    образуют единый блок.
-    """
+def make_date_input(parent, initial="", width=14):
+    """Entry + кнопка-календарь. Возвращает (frame, entry, btn, var)."""
     var = tk.StringVar(value=initial)
     frame = ttk.Frame(parent)
     entry = ttk.Entry(frame, textvariable=var, width=width)
@@ -47,11 +43,11 @@ class CalendarDialog(tk.Toplevel):
     MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
               "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
 
-    def __init__(self, master, initial: str | None = None):
+    def __init__(self, master, initial=None):
         super().__init__(master)
         self.title("Выбор даты")
         self.resizable(False, False)
-        self.result: str | None = None
+        self.result = None
         self._current = self._parse_initial(initial)
         self._build()
         self.transient(master)
@@ -70,7 +66,7 @@ class CalendarDialog(tk.Toplevel):
                 continue
         return datetime.now()
 
-    def _build(self) -> None:
+    def _build(self):
         header = ttk.Frame(self, padding=5)
         header.pack(fill=tk.X)
         ttk.Button(header, text="◀", width=3,
@@ -92,7 +88,7 @@ class CalendarDialog(tk.Toplevel):
                    command=self.destroy).pack(pady=5)
         self._render()
 
-    def _render(self) -> None:
+    def _render(self):
         for w in self._days_frame.winfo_children():
             w.destroy()
         self._header_lbl.config(
@@ -112,7 +108,7 @@ class CalendarDialog(tk.Toplevel):
                         command=lambda d=day: self._select(d)
                     ).grid(row=i, column=j)
 
-    def _prev_month(self) -> None:
+    def _prev_month(self):
         if self._current.month == 1:
             self._current = self._current.replace(
                 year=self._current.year - 1, month=12)
@@ -121,7 +117,7 @@ class CalendarDialog(tk.Toplevel):
                 month=self._current.month - 1)
         self._render()
 
-    def _next_month(self) -> None:
+    def _next_month(self):
         if self._current.month == 12:
             self._current = self._current.replace(
                 year=self._current.year + 1, month=1)
@@ -130,12 +126,12 @@ class CalendarDialog(tk.Toplevel):
                 month=self._current.month + 1)
         self._render()
 
-    def _select(self, day) -> None:
+    def _select(self, day):
         self.result = day.strftime("%d.%m.%Y")
         self.destroy()
 
 
-def parse_date_safe(text: str):
+def parse_date_safe(text):
     """Принимает dd.MM.yyyy или YYYY-MM-DD. Возвращает YYYY-MM-DD или None."""
     text = (text or "").strip()
     for fmt in ("%d.%m.%Y", "%Y-%m-%d"):
@@ -146,7 +142,7 @@ def parse_date_safe(text: str):
     return None
 
 
-def fmt_date_ui(iso: str | None) -> str:
+def fmt_date_ui(iso):
     if not iso:
         return ""
     try:

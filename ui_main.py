@@ -4,17 +4,15 @@ from tkinter import ttk, messagebox
 
 from database import init_db
 from repos import (
-    GroupListRepo, GroupRepo, DiscRepo, WorkRepo, StudentRepo, EduRepo,
-    group_label, GRADE_TO_LABEL,
+    EduRepo, group_label,
 )
+from constants import ALL, GRADE_TO_LABEL
 from ui_utils import fmt_date_ui, open_modal
 from ui_exam import ExamWindow
 from ui_dicts import (
     GroupEditorWindow, DiscWorkEditorWindow, StudentEditorWindow,
 )
 from ui_reports import GroupReportWindow, SummaryReportWindow
-
-ALL = "…"
 
 
 class MainWindow(tk.Tk):
@@ -56,7 +54,6 @@ class MainWindow(tk.Tk):
                    command=self._refresh_all).pack(side=tk.LEFT,
                                                        padx=5)
 
-        # Отчёты в правом углу, кнопки авто-размера по тексту
         rf = ttk.LabelFrame(top, text="Отчёты", padding=5)
         rf.pack(side=tk.RIGHT)
         ttk.Button(rf, text="Ведомость по группе",
