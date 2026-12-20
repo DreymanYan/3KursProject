@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS dct_group (
     update_date     TEXT NOT NULL,
     deleted         INTEGER NOT NULL DEFAULT 0,
     group_id        INTEGER NOT NULL REFERENCES dct_groupList(id),
-    subgroupNumber  INTEGER NOT NULL CHECK(subgroupNumber BETWEEN 1 AND 16)
+    subgroupNumber  INTEGER NOT NULL CHECK(subgroupNumber BETWEEN 0 AND 16)
 );
 
 CREATE TABLE IF NOT EXISTS dct_disc (
@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS educationProcces (
     deleted      INTEGER NOT NULL DEFAULT 0,
     student_id   INTEGER NOT NULL REFERENCES dct_student(id),
     work_id      INTEGER NOT NULL REFERENCES dct_work(id),
-    grad         INTEGER CHECK(grad IS NULL OR (grad BETWEEN 0 AND 100)),
+    grad         INTEGER,
     dateGrad     TEXT,
     note         TEXT
 );
@@ -94,7 +94,6 @@ def init_db() -> None:
 
 
 def execute(query: str, params: tuple = ()) -> int:
-    """Выполняет INSERT/UPDATE/DELETE, возвращает lastrowid."""
     conn = get_connection()
     try:
         cur = conn.execute(query, params)

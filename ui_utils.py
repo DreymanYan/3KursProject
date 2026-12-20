@@ -1,0 +1,114 @@
+"""Вспомогательные UI-компоненты."""
+import calendar
+import tkinter as tk
+from datetime import datetime
+from tkinter import ttk
+
+
+class CalendarDialog(tk.Toplevel):
+    """Простой календарь-попап для выбора даты."""
+
+    MONTHS = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+              "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"]
+
+    def __init__(self, master, initial: str | None = None):
+        super().__init__(master)
+        self.title("Выбор даты")
+        self.resizable(False, False)
+        self.result: str | None = None
+        try:
+            self._current = (
+                datetime.strptime(initial, "%Y-%m-%d")
+                if initial else datetime.now()
+            )
+        except ValueError:
+            self._current = datetime.now()
+        self._build()
+        self.transient(master)
+        self.grab_set()
+        self.wait_window()
+
+    def _build(self) -> None:
+        header = ttk.Frame(self, padding=5)
+        header.pack(fill=tk.X)
+        ttk.Button(header, text="◀", width=3,
+                   command=self._prev_month).pack(side=tk.LEFT)
+        self._header_lbl = ttk.Label(header, width=18, anchor="center")
+        self._header_lbl.pack(side=tk.LEFT, fill=tk.X, expand=True)
+        ttk.Button(header, text="▶", width=3,
+                   command=self._next_month).pack(side=tk.RIGHT)
+
+        wd = ttk.Frame(self, padding=2)
+        wd.pack()
+        for i, d in enumerate(["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"]):
+            ttk.Label(wd, text=d, width=4, anchor="center").grid(
+                row=0, column=i)
+
+        self._days_frame = ttk.Frame(self, padding=2)
+        self._days_frame.pack()
+
+        ttk.Button(self, text="Закрыть",
+                   command=self.destroy).pack(pady=5)
+        self._render()
+
+    def _render(self) -> None:
+        for w in self._days_frame.winfo_children():
+            w.destroy()
+        self._header_lbl.config(
+            text=f"{self.MONTHS[self._current.month - 1]} {self._current.year}"
+        )
+        cal = calendar.Calendar(firstweekday=0)
+        for i, week in enumerate(
+            cal.monthdatescalendar(self._current.year, self._current.month)
+        ):
+            for j, day in enumerate(week):
+                if day.month != self._current.month:
+                    ttk.Label(self._days_frame, text="",
+                              width=4).grid(row=i, column=j)
+                else:
+                    ttk.Button(
+                        self._days_frame, text=str(day.day), width=4,
+                        command=lambda d=day: self._select(d),
+                    ).grid(row=i, column=j)
+
+    def _prev_month(self) -> None:
+        if self._current.month == 1:
+            self._current = self._current.replace(
+                year=self._current.year - 1, month=12)
+        else:
+            self._current = self._current.replace(
+                month=self._current.month - 1)
+        self._render()
+
+    def _next_month(self) -> None:
+        if self._current.month == 12:
+            self._current = self._current.replace(
+                year=self._current.year + 1, month=1)
+        else:
+            self._current = self._current.replace(
+                month=self._current.month + 1)
+        self._render()
+
+    def _select(self, day) -> None:
+        self.result = day.strftime("%Y-%m-%d")
+        self.destroy()
+
+
+def parse_date_safe(text: str):
+    """Принимает YYYY-MM-DD или DD.MM.YYYY. Возвращает YYYY-MM-DD или None."""
+    text = (text or "").strip()
+    for fmt in ("%Y-%m-%d", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(text, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
+
+
+def fmt_date_ui(iso: str | None) -> str:
+    if not iso:
+        return ""
+    try:
+        return datetime.strptime(iso, "%Y-%m-%d").strftime("%d.%m.%Y")
+    except ValueError:
+        return iso

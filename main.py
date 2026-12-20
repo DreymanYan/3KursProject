@@ -1,10 +1,9 @@
-"""Точка входа в приложение."""
+"""Точка входа."""
 from ui_main import MainWindow
 
 
 def main() -> None:
-    app = MainWindow()
-    app.mainloop()
+    MainWindow().mainloop()
 
 
 if __name__ == "__main__":
